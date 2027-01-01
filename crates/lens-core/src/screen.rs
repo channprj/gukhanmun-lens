@@ -14,6 +14,8 @@ use crate::{Frame, Picture, Reading, Rect};
 /// What changes twice within this time moves, and is read once it has been still for as long. Longer than a step of a
 /// spinner made of characters (80 to 130 ms), and shorter than the blink of a cursor (500 ms).
 const REST: Duration = Duration::from_millis(200);
+/// How long what moves is taken to do so without a look, which takes much of the time that a frame does.
+const LOOK: Duration = Duration::from_millis(50);
 /// What moved this many tiles around something that still moves does not rest yet. Most of a ring of 24 points is still
 /// while its colored part is elsewhere.
 const REACH: usize = 3;
@@ -133,6 +135,8 @@ impl Screen {
                 Some(from) if distance != 0 && old.is_at(from, new, distance) => {
                     scrolled.push((at, Some(from)))
                 }
+                // A video is not looked at in every frame. It cannot rest before the next look anyway.
+                Some(_) if was.holds(&tile.rect) && tile.is_moving && now < tile.changed + LOOK => {}
                 Some(_) if was.holds(&tile.rect) => {
                     if tile.is_tinted(old, new, &mut tint) {
                         changes[at] = Change::Color;
