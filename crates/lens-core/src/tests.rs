@@ -219,6 +219,18 @@ fn covers_the_hanja_and_no_hangul() {
 }
 
 #[test]
+fn covers_the_ends_of_strokes_on_a_short_line() {
+    let mut frame = frame(200, 60);
+    let line = Line {
+        // Too close, as they can be read.
+        centers: vec![32.0, 46.0],
+        ..write(&mut frame, "國文", 20, 20)
+    };
+    let patches = patches(&frame, &line, &spans("國文"));
+    assert_eq!((patches[0].rect.y, patches[0].rect.bottom()), (19, 21 + SIZE));
+}
+
+#[test]
 fn keeps_the_color_behind_each_word() {
     let mut frame = frame(400, 60);
     let text = "國文과 文化";

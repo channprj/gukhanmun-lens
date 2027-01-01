@@ -168,10 +168,20 @@ fn patch(
         !(is_ink(frame.pixel(left, *y)) && is_ink(frame.pixel(right, *y)))
             && row(*y).any(|pixel| is_ink(*pixel))
     };
-    let top = rows.clone().find(has_text)?;
+    let (mut top, mut bottom) = (rows.clone().find(has_text)?, rows.clone().rfind(has_text)? + 1);
+    // `pitch` is a few pixels off on a line with few characters, and the rows can end in the middle of a stroke.
+    let more = (pitch / 4.0) as u32;
+    if top == rows.start {
+        top -= (top.saturating_sub(more)..top).rev().take_while(has_text).count() as u32;
+    }
+    if bottom == rows.end {
+        bottom += (bottom..(bottom + more).min(frame.height))
+            .take_while(has_text)
+            .count() as u32;
+    }
     let inside = Rect {
         y: top,
-        height: rows.clone().rfind(has_text)? + 1 - top,
+        height: bottom - top,
         ..inside
     };
     let ink = self::ink(frame, inside, background, ink)?;
