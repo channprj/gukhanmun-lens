@@ -2,7 +2,6 @@
 
 use std::fs::File;
 use std::io::BufReader;
-use std::time::Duration;
 
 use lens_core::{Frame, Line, Span};
 use lens_gukhanmun::{Converter, PROGRAM, READINGS};
@@ -57,7 +56,5 @@ fn open(path: &str) -> Result<Frame, Error> {
         width: info.width,
         height: info.height,
         bgra,
-        origin: (0, 0),
-        time: Duration::ZERO,
     })
 }

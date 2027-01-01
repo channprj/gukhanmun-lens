@@ -1,0 +1,235 @@
+//! Finds the place and the colors of the hanja in a line.
+
+use std::ops::Range;
+
+use crate::{Frame, Line, Patch, Rect, Span};
+
+/// The least that text differs from its background in some color channel.
+pub const INK: u8 = 24;
+
+/// What to draw over the hanja of `line`. Hangul and everything else stays uncovered.
+pub fn patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
+    let text: Vec<char> = line.text.chars().collect();
+    // Kana means that the line is Japanese. The middle dot between them is used in Korean too.
+    if text.iter().any(|c| matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ')) {
+        return Vec::new();
+    }
+    let glosses = glosses(&text, spans);
+    let pitch = pitch(&text, line);
+    let paper = usual(frame, line.rect);
+    let mut patches: Vec<Patch> = spans
+        .iter()
+        .filter(|span| !glosses.iter().any(|gloss| gloss.contains(&span.chars.start)))
+        .filter_map(|span| patch(frame, line, &text, pitch, paper, span))
+        .collect();
+
+    // 一 is not as tall as 國, but its hangul is, and all words of a line stand at one height.
+    let top = patches.iter().map(|patch| patch.rect.y).min().unwrap_or(0);
+    let bottom = patches.iter().map(|patch| patch.rect.bottom()).max().unwrap_or(0);
+    let missing = (pitch as u32 * 4 / 5).saturating_sub(bottom - top);
+    for Patch { rect, .. } in &mut patches {
+        rect.y = top.saturating_sub(missing / 2);
+        rect.height = (bottom + missing / 2).min(frame.height) - rect.y;
+    }
+    patches
+}
+
+/// The usual distance between two characters of the line, without spaces.
+fn pitch(text: &[char], line: &Line) -> f32 {
+    let mut distances: Vec<f32> = (1..text.len())
+        .filter(|&at| text[at - 1] >= '\u{2e80}' && text[at] >= '\u{2e80}')
+        .map(|at| line.centers[at] - line.centers[at - 1])
+        .collect();
+    distances.sort_by(f32::total_cmp);
+    let middle = distances.get(distances.len() / 2);
+    let height = line.rect.height as f32;
+    middle.map_or(height * 0.7, |middle| middle.min(height))
+}
+
+/// The insides of parentheses that only repeat the hangul before them, as in 이종근(李琮根).
+fn glosses(text: &[char], spans: &[Span]) -> Vec<Range<usize>> {
+    let opens = (0..text.len()).filter(|&at| matches!(text[at], '(' | '（'));
+    opens
+        .filter_map(|open| {
+            let length = text[open..].iter().position(|c| matches!(c, ')' | '）'))?;
+            let inside = open + 1..open + length;
+            let mut hangul = String::new();
+            let mut at = inside.start;
+            for span in spans.iter().filter(|span| inside.contains(&span.chars.start)) {
+                hangul.extend(text.get(at..span.chars.start)?);
+                hangul.push_str(&span.hangul);
+                at = span.chars.end;
+            }
+            hangul.extend(text.get(at..inside.end)?);
+            let before: String = text[..open].iter().collect();
+            (!hangul.is_empty() && before.trim_end().ends_with(&hangul)).then_some(inside)
+        })
+        .collect()
+}
+
+/// The blank column next to the word at `chars`: before it when `side` is -1, after it when `side` is 1.
+fn gap(frame: &Frame, line: &Line, text: &[char], pitch: f32, chars: &Range<usize>, side: i32) -> u32 {
+    let rect = line.rect;
+    let (center, neighbor) = match side {
+        -1 => (chars.start, chars.start.checked_sub(1)),
+        _ => (chars.end - 1, Some(chars.end)),
+    };
+    let center = line.centers[center];
+    let neighbor = neighbor.filter(|&at| text.get(at).is_some_and(|c| !c.is_whitespace()));
+    let guess = match neighbor {
+        Some(neighbor) => (center + line.centers[neighbor]) / 2.0,
+        // The centers are a few pixels off. In a space, too far is better than too close.
+        None => center + side as f32 * pitch * 0.65,
+    };
+    let reach = pitch / 4.0;
+    ((guess - reach) as u32..=(guess + reach) as u32)
+        .map(|x| x.clamp(rect.x, rect.right() - 1))
+        .min_by_key(|&x| {
+            (
+                change(frame, rect, x) / INK as u32,
+                (x as f32 - guess).abs() as u32,
+            )
+        })
+        .unwrap_or(rect.x)
+}
+
+/// How much the pixels change down the column `x`. An underline adds the same to every column.
+fn change(frame: &Frame, rect: Rect, x: u32) -> u32 {
+    let greens = (rect.y..rect.bottom() - 1).map(|y| [y, y + 1].map(|y| frame.pixel(x, y)[1]));
+    greens.map(|[a, b]| u32::from(a.abs_diff(b))).sum()
+}
+
+/// Covers the word of `span` from its top to its bottom, and between the blank columns at its sides.
+fn patch(
+    frame: &Frame,
+    line: &Line,
+    text: &[char],
+    pitch: f32,
+    paper: [u8; 4],
+    span: &Span,
+) -> Option<Patch> {
+    let rect = line.rect;
+    let [left, right] = [-1, 1].map(|side| gap(frame, line, text, pitch, &span.chars, side));
+    let inside = Rect {
+        x: left,
+        width: (right + 1).checked_sub(left)?,
+        ..rect
+    };
+    // Bold hanja can hold more ink than paper, so the paper of the line counts where there is some of it. Where there is
+    // none, the word stands on a color of its own.
+    let bare = pixels(frame, inside).filter(|pixel| contrast(**pixel, paper) <= INK / 2);
+    let background = if bare.count() > (inside.width * inside.height / 10) as usize {
+        paper
+    } else {
+        usual(frame, inside)
+    };
+
+    // The box of a line can cut the ends of its characters, or hold some of the next line.
+    let center = (rect.y + rect.height / 2) as f32;
+    let rows = (center - pitch * 0.65) as u32..((center + pitch * 0.65) as u32).min(frame.height);
+    let row = |y: u32| frame.row(left..right + 1, y).iter();
+    let foreground = *rows
+        .clone()
+        .flat_map(row)
+        .max_by_key(|pixel| distance(**pixel, background))?;
+    // On old paper the stains are not text.
+    let ink = INK.max(contrast(foreground, background) / 4);
+
+    // A row that goes on through the blank columns is an underline or the edge of a colored box.
+    let is_ink = |pixel: [u8; 4]| contrast(pixel, background) > ink;
+    let has_text = |y: &u32| {
+        !(is_ink(frame.pixel(left, *y)) && is_ink(frame.pixel(right, *y)))
+            && row(*y).any(|pixel| is_ink(*pixel))
+    };
+    let top = rows.clone().find(has_text)?;
+    let inside = Rect {
+        y: top,
+        height: rows.clone().rfind(has_text)? + 1 - top,
+        ..inside
+    };
+    let ink = self::ink(frame, inside, background, ink)?;
+    // The edge of the frame cuts this text, so what was read is not what it says.
+    if ink.x == 0 || ink.y == 0 || ink.right() == frame.width || ink.bottom() == frame.height {
+        return None;
+    }
+
+    // One pixel more than the ink for its faint edge, and a full place for a narrow character such as 人.
+    let full = (pitch * 0.9 * span.chars.len() as f32) as u32;
+    let more = 1 + full.saturating_sub(ink.width) / 2;
+    let x = ink.x.saturating_sub(more).max(left);
+    let end = (ink.right() + more).min(right + 1);
+    Some(Patch {
+        rect: Rect {
+            x,
+            y: ink.y - 1,
+            width: end - x,
+            height: ink.height + 2,
+        },
+        hangul: span.hangul.clone(),
+        foreground: rgb(foreground),
+        background: rgb(background),
+    })
+}
+
+/// The box around everything in `rect` that differs by more than `limit` from `background`.
+pub fn ink(frame: &Frame, rect: Rect, background: [u8; 4], limit: u8) -> Option<Rect> {
+    let (mut left, mut right) = (rect.right(), rect.x);
+    let (mut top, mut bottom) = (None, rect.y);
+    for y in rect.y..rect.bottom() {
+        let row = frame.row(rect.x..rect.right(), y);
+        let is_ink = |pixel: &[u8; 4]| contrast(*pixel, background) > limit;
+        if let Some(first) = row.iter().position(is_ink) {
+            let last = row.iter().rposition(is_ink).unwrap_or(first);
+            left = left.min(rect.x + first as u32);
+            right = right.max(rect.x + last as u32 + 1);
+            top = top.or(Some(y));
+            bottom = y + 1;
+        }
+    }
+    let y = top?;
+    Some(Rect {
+        x: left,
+        y,
+        width: right - left,
+        height: bottom - y,
+    })
+}
+
+/// The difference in the channel that differs most.
+fn contrast(a: [u8; 4], b: [u8; 4]) -> u8 {
+    (0..3)
+        .map(|channel| a[channel].abs_diff(b[channel]))
+        .max()
+        .unwrap_or(0)
+}
+
+fn distance(a: [u8; 4], b: [u8; 4]) -> u32 {
+    (0..3)
+        .map(|channel| u32::from(a[channel].abs_diff(b[channel])))
+        .sum()
+}
+
+/// The most common color in `rect`, where close colors count as one.
+fn usual(frame: &Frame, rect: Rect) -> [u8; 4] {
+    let rough = |pixel: &[u8; 4]| (0..3).fold(0, |bits, channel| bits << 5 | usize::from(pixel[channel] / 8));
+    let mut counts = vec![0; 1 << 15];
+    for pixel in pixels(frame, rect) {
+        counts[rough(pixel)] += 1;
+    }
+    let most = (0..counts.len()).max_by_key(|&color| counts[color]).unwrap_or(0);
+    let mut sums = [0; 4];
+    for pixel in pixels(frame, rect).filter(|pixel| rough(pixel) == most) {
+        for (sum, value) in sums.iter_mut().zip(pixel) {
+            *sum += u32::from(*value);
+        }
+    }
+    sums.map(|sum| (sum / counts[most].max(1)) as u8)
+}
+
+fn pixels(frame: &Frame, rect: Rect) -> impl Iterator<Item = &[u8; 4]> {
+    (rect.y..rect.bottom()).flat_map(move |y| frame.row(rect.x..rect.right(), y))
+}
+
+fn rgb([blue, green, red, _]: [u8; 4]) -> [u8; 3] {
+    [red, green, blue]
+}

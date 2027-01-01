@@ -1,0 +1,275 @@
+use crate::*;
+
+const PAPER: [u8; 4] = [248, 250, 252, 255];
+const BLACK: [u8; 4] = [20, 10, 30, 255];
+const SIZE: u32 = 20;
+
+fn frame(width: u32, height: u32) -> Frame {
+    Frame {
+        width,
+        height,
+        bgra: PAPER.repeat((width * height) as usize),
+    }
+}
+
+fn set(frame: &mut Frame, x: u32, y: u32, pixel: [u8; 4]) {
+    let at = ((y * frame.width + x) * 4) as usize;
+    frame.bgra[at..at + 4].copy_from_slice(&pixel);
+}
+
+fn is_hanja(c: char) -> bool {
+    ('\u{4e00}'..='\u{9fff}').contains(&c)
+}
+
+/// Draws each character as a box with dots that differ by character, one blank column apart, and returns the line with
+/// the box and the centers that reading it gives.
+fn write(frame: &mut Frame, text: &str, x: u32, y: u32) -> Line {
+    let mut centers = Vec::new();
+    let mut left = x;
+    for (at, c) in text.chars().enumerate() {
+        // Hangul is narrower than hanja.
+        let width = if is_hanja(c) { SIZE - 1 } else { SIZE - 3 };
+        for dy in 0..SIZE {
+            for dx in 0..width {
+                let edge = dx == 0 || dy == 0 || dx == width - 1 || dy == SIZE - 1;
+                if c != ' ' && (edge || (dx * 7 + dy * 5 + dx * dy) % 13 < c as u32 % 11) {
+                    set(frame, left + dx, y + dy, BLACK);
+                }
+            }
+        }
+        let error = [-2.0, 1.5, 0.0, 2.0][at % 4];
+        centers.push(left as f32 + width as f32 / 2.0 + error);
+        left += width + 1;
+    }
+    let rect = Rect {
+        x: x - 4,
+        y: y.saturating_sub(4),
+        width: left - x + 8,
+        height: SIZE + 8,
+    };
+    Line {
+        rect,
+        text: text.into(),
+        centers,
+    }
+}
+
+/// One span for every run of hanja, read as as many 한.
+fn spans(text: &str) -> Vec<Span> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut at = 0;
+    let runs = chars.chunk_by(|a, b| is_hanja(*a) == is_hanja(*b));
+    runs.filter_map(|run| {
+        at += run.len();
+        is_hanja(run[0]).then(|| Span {
+            chars: at - run.len()..at,
+            hangul: "한".repeat(run.len()),
+        })
+    })
+    .collect()
+}
+
+fn reading(frame: &Frame, line: &Line) -> Reading {
+    Reading {
+        rect: line.rect,
+        patches: patches(frame, line, &spans(&line.text)),
+    }
+}
+
+/// A screen of `lines`, 40 pixels apart from `top`, and what reading it gives.
+fn screen(lines: &[&str], top: u32) -> (Frame, Vec<Reading>) {
+    let mut frame = frame(400, 300);
+    let lines: Vec<Line> = (0..)
+        .zip(lines)
+        .map(|(row, text)| write(&mut frame, text, 20, top + 40 * row))
+        .collect();
+    let readings = lines.iter().map(|line| reading(&frame, line)).collect();
+    (frame, readings)
+}
+
+fn boxes(readings: &[Reading]) -> Vec<Rect> {
+    readings.iter().map(|reading| reading.rect).collect()
+}
+
+#[test]
+fn reads_nothing_on_a_screen_it_has_seen() {
+    let (frame, known) = screen(&["國文의 글", "한글만", "大韓民國"], 20);
+    let after = follow(known.clone(), &frame, &frame.clone());
+    assert_eq!(after, known);
+    // The detector gives the same lines slightly different boxes.
+    let found = boxes(&known).into_iter().map(|rect| Rect {
+        x: rect.x - 2,
+        y: rect.y + 1,
+        width: rect.width + 5,
+        height: rect.height - 1,
+    });
+    assert_eq!(unread(found.collect(), &after), []);
+}
+
+#[test]
+fn reads_only_the_line_that_changed() {
+    let (old, known) = screen(&["國文의 글", "歷史가 길다", "大韓民國"], 20);
+    let (new, now) = screen(&["國文의 글", "文化가 길다", "大韓民國"], 20);
+    let mut known = follow(known, &old, &new);
+    assert_eq!(unread(boxes(&now), &known), [now[1].rect]);
+    add(&mut known, vec![now[1].clone()]);
+    assert_eq!(unread(boxes(&now), &known), []);
+    assert_eq!(known.len(), 3);
+}
+
+#[test]
+fn reads_a_line_again_when_it_grows() {
+    let (old, known) = screen(&["國文의 글"], 20);
+    let (new, now) = screen(&["國文의 글  大韓民國"], 20);
+    let mut known = follow(known, &old, &new);
+    assert_eq!(unread(boxes(&now), &known), boxes(&now));
+    add(&mut known, now.clone());
+    assert_eq!(known, now);
+}
+
+#[test]
+fn moves_what_it_read_with_the_screen() {
+    let lines = ["國文의 글", "歷史가 길다", "大韓民國"];
+    let (mut old, mut known) = screen(&lines, 60);
+    let (mut new, now) = screen(&lines, 47);
+    let header = write(&mut old, "文化", 300, 20);
+    write(&mut new, "文化", 300, 20);
+    known.push(reading(&old, &header));
+    let after = follow(known.clone(), &old, &new);
+    assert_eq!(after[..3], now);
+    assert_eq!(after[3], known[3]);
+
+    // The first line has left the screen.
+    let (new, _) = screen(&lines[1..], 20);
+    let after = follow(now, &screen(&lines, 47).0, &new);
+    assert_eq!(after.len(), 2);
+
+    // Another area.
+    assert_eq!(follow(after, &new, &frame(300, 300)), []);
+}
+
+#[test]
+fn remembers_lines_that_come_back() {
+    let (first, readings) = screen(&["國文의 글"], 20);
+    let mut cache = Cache::default();
+    cache.put(&first, &readings[0]);
+
+    // At the top of the screen there is less blank space above the line than before.
+    let (again, now) = screen(&["國文의 글", "歷史"], 1);
+    let found = Rect {
+        y: 0,
+        height: SIZE + 2,
+        ..now[0].rect
+    };
+    assert_eq!(cache.get(&again, now[1].rect), None);
+    let read = cache.get(&again, found).unwrap();
+    assert_eq!(read.rect, found);
+    assert_eq!(read.patches, now[0].patches);
+    assert_eq!(cache.get(&frame(400, 300), found), None);
+}
+
+#[test]
+fn covers_the_hanja_and_no_hangul() {
+    let mut frame = frame(600, 60);
+    let text = "大韓民國의 主權은國民에게 있다一";
+    let line = write(&mut frame, text, 20, 20);
+    // An underline does not make the text taller.
+    for x in 10..500 {
+        set(&mut frame, x, 20 + SIZE + 1, BLACK);
+    }
+    let patches = patches(&frame, &line, &spans(text));
+
+    let mut covered = vec![false; text.chars().count()];
+    let mut left = 20;
+    for (at, c) in text.chars().enumerate() {
+        let width = if is_hanja(c) { SIZE - 1 } else { SIZE - 3 };
+        let (columns, rows) = (left..left + width, 20..20 + SIZE);
+        for patch in &patches {
+            let rect = patch.rect;
+            assert_eq!((rect.y, rect.bottom()), (rows.start - 1, rows.end + 1));
+            let overlap = rect.x < columns.end && columns.start < rect.right();
+            assert!(!overlap || is_hanja(c), "{c} is under {rect:?}");
+            covered[at] |= rect.x <= columns.start && columns.end <= rect.right();
+        }
+        assert_eq!(covered[at], is_hanja(c), "{c}");
+        left += width + 1;
+    }
+    assert_eq!(patches[0].hangul, "한한한한");
+    assert_eq!(patches[0].foreground, [BLACK[2], BLACK[1], BLACK[0]]);
+    assert_eq!(patches[0].background, [PAPER[2], PAPER[1], PAPER[0]]);
+}
+
+#[test]
+fn keeps_the_color_behind_each_word() {
+    let mut frame = frame(400, 60);
+    let text = "國文과 文化";
+    let line = write(&mut frame, text, 20, 20);
+    // Marked from the third character on.
+    let marker = [90, 230, 250, 255];
+    for y in 14..46 {
+        for x in 20 + 2 * SIZE..400 {
+            if frame.pixel(x, y) == PAPER {
+                set(&mut frame, x, y, marker);
+            }
+        }
+    }
+    let colors: Vec<_> = patches(&frame, &line, &spans(text))
+        .iter()
+        .map(|patch| (patch.background, patch.foreground))
+        .collect();
+    let black = [30, 10, 20];
+    assert_eq!(colors, [([252, 250, 248], black), ([250, 230, 90], black)]);
+}
+
+#[test]
+fn leaves_what_it_should_not_change() {
+    let count = |text: &str, x, y| {
+        let mut frame = frame(400, 60);
+        let line = write(&mut frame, text, x, y);
+        patches(&frame, &line, &spans(text)).len()
+    };
+    assert_eq!(count("國文과 文化", 20, 20), 2);
+    // Japanese.
+    assert_eq!(count("國文の文化", 20, 20), 0);
+    assert_eq!(count("國文・文化", 20, 20), 2);
+    // The hangul before the parentheses is what the hanja say.
+    assert_eq!(count("한한한(李琮根)과 國文", 20, 20), 1);
+    assert_eq!(count("한한 한한（國文 文化）", 20, 20), 0);
+    assert_eq!(count("우리말(國文)", 20, 20), 1);
+}
+
+#[test]
+fn leaves_text_that_the_edge_cuts() {
+    let mut whole = frame(400, 60);
+    let text = "大韓民國의 主權";
+    let line = write(&mut whole, text, 20, 20);
+    let cut = |from: u32| {
+        let rows = from..whole.height;
+        let frame = Frame {
+            width: whole.width,
+            height: rows.len() as u32,
+            bgra: rows.flat_map(|y| whole.row(0..whole.width, y).concat()).collect(),
+        };
+        let y = line.rect.y.saturating_sub(from);
+        let rect = Rect {
+            y,
+            height: line.rect.bottom() - from - y,
+            ..line.rect
+        };
+        patches(&frame, &Line { rect, ..line.clone() }, &spans(text)).len()
+    };
+    assert_eq!(cut(18), 2);
+    assert_eq!(cut(25), 0);
+}
+
+#[test]
+fn halves_a_frame() {
+    let mut frame = frame(4, 2);
+    for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 0)] {
+        set(&mut frame, x, y, [0, 0, 0, 255]);
+    }
+    let half = frame.at_1x(2);
+    assert_eq!((half.width, half.height), (2, 1));
+    assert_eq!(half.pixel(0, 0), [0, 0, 0, 255]);
+    assert_eq!(half.pixel(1, 0), [186, 188, 189, 255]);
+}
