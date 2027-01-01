@@ -37,11 +37,12 @@ U0에서 정하고 나머지 단위가 함께 쓴다.
 
 ## U0. 뼈대
 
-- **파일:** `Cargo.toml`, `crates/lens-core/src/types.rs`, `assets.lock`, `crates/lens-assets/`, `.github/workflows/ci.yml`
+- **파일:** `Cargo.toml`, `crates/lens-core/src/types.rs`, `assets.lock`, `crates/lens-assets/`, `scripts/check.sh`
 - **변경:** Rust 워크스페이스와 공통 타입을 만든다. 바이너리와 모델을 해시로 고정해 빌드할 때만 내려받는다. 해시가
   틀리면 `cargo build`가 멈춰야 하므로 별도 명령이 아니라 각 크레이트의 `build.rs`가 `lens-assets`를 불러 확인한다.
-- **확인:** macOS, Windows, Linux CI에서 `cargo test`가 통과한다. 해시를 한 글자 바꾸면 빌드가 실패한다.
-- **결과:** 세 OS의 CI와 Linux arm64 컨테이너에서 통과했다. 해시를 바꾸면 빌드가 멈추는 것은 macOS에서 확인했다.
+- **확인:** macOS, Windows, Linux에서 `cargo test`가 통과한다. 해시를 한 글자 바꾸면 빌드가 실패한다.
+- **결과:** 세 OS와 Linux arm64 컨테이너에서 통과했다. 해시를 바꾸면 빌드가 멈추는 것은 macOS에서 확인했다.
+  `scripts/check.sh`는 macOS와 x86_64 Linux만 확인한다. Windows는 따로 확인해야 한다.
 
 ## U1. OCR
 
@@ -99,8 +100,8 @@ U0에서 정하고 나머지 단위가 함께 쓴다.
 ## U5. 배포
 
 - **전제:** U4
-- **파일:** `apps/macos/`, `NOTICE.md`, `.github/workflows/release.yml`
-- **변경:** 모델, 바이너리, `readings.gukfst`를 앱에 넣고 서명과 공증을 한다.
+- **파일:** `apps/macos/`, `NOTICE.md`
+- **변경:** 모델, 바이너리, `readings.gukfst`를 앱에 넣고, 개발하는 Mac에서 서명과 공증을 한다.
 - **확인:** 개발 도구가 없는 Mac에서 네트워크를 끄고 설치해 실행한다. 앱 안에 아래 고지가 있다.
 - **고지:**
   - 이 저장소의 `LICENSE`와 소스 위치

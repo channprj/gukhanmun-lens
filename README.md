@@ -84,6 +84,32 @@ sh apps/macos/install.sh
 cargo run --release -p lens-cli -- read 그림.png
 ```
 
+## 검사
+
+push하기 전에 이 명령으로 모두 확인합니다. 네 부분을 한꺼번에 돌리고, 실패한 부분은 기록의 끝을 보여 줍니다.
+새로 받은 폴더에서는 내려받고 빌드하느라 처음 한 번은 몇 분 걸립니다.
+
+```sh
+sh scripts/check.sh
+```
+
+| 부분 | 확인하는 것 |
+|---|---|
+| `rust` | 서식, clippy, 시험 |
+| `macos` | 앱 빌드, 단축키와 설정 창 |
+| `chrome` | 실제 Chrome에서 확장 프로그램 |
+| `linux` | x86_64 Linux 컨테이너에서 `rust`와 같은 것. OrbStack이나 Docker가 켜져 있어야 합니다 |
+
+`sh scripts/check.sh chrome`처럼 이름을 붙이면 그 부분만 돌립니다. Mac이 아니면 `rust`만 돌립니다. Windows는 이 명령으로
+확인하지 못하므로, 거기서 달라질 수 있는 변경은 Windows에서 `cargo test --workspace --locked`로 확인합니다.
+
+push할 때마다 저절로 돌리고 실패하면 멈추게 하려면 한 번 설정해 둡니다. Git 2.54 이상이 필요합니다.
+
+```sh
+git config hook.check.event pre-push
+git config hook.check.command "sh -c 'sh scripts/check.sh'"
+```
+
 ## 측정 재현
 
 정확도는 실제 화면 13장으로 확인합니다.
@@ -137,7 +163,7 @@ python3 experiments/bench.py text
 ## 기여
 
 AI를 써서 기여할 때는 먼저 [AI 사용 정책](AI_POLICY.md)을 읽어 주세요. 어떤 도구를 얼마나 썼는지 밝히고, 받아들여진 이슈에
-대해서만 직접 확인한 변경을 보내야 합니다.
+대해서만 직접 확인한 변경을 보내야 합니다. 보내기 전에 [검사](#검사)를 통과해야 합니다.
 
 ## 라이선스
 
