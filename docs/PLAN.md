@@ -131,8 +131,8 @@ U0에서 정하고 나머지 단위가 함께 쓴다.
 - **배포하기 전에:**
   - 올리는 파일에서 `test.mjs`는 빼고 `NOTICE.md`, `THIRD-PARTY.txt`, `vendor/LICENSE`는 꼭 넣는다. Gukhanmun 버전을
     올리면 `experiments/notices.py`로 `THIRD-PARTY.txt`를 다시 만들고 `NOTICE.md`의 버전과 사전 날짜를 맞춘다.
-  - 글을 기기 안에서만 처리하고 스토어의 제한적 사용(Limited Use) 요건을 지킨다는 개인정보처리방침을 공개한다. 스토어에는
-    웹사이트 콘텐츠를 다룬다고 신고하고 제한적 사용을 확인한다.
+  - 스토어에 [개인정보처리방침](../PRIVACY.md)의 주소를 적고, 웹사이트 콘텐츠를 다룬다고 신고하고, 제한적 사용(Limited
+    Use)을 확인한다. 권한이나 저장하는 값을 바꾸면 이 방침도 함께 고친다.
   - 스토어 설명에 Gukhanmun과 별개인 프로젝트라고 적는다.
   - Gukhanmun과 같은 로고를 쓰면 공식 확장 프로그램으로 보일 수 있으므로 올리기 전에 Gukhanmun 쪽에 물어본다.
 

@@ -70,7 +70,8 @@ AI를 써서 기여할 때는 먼저 [AI 사용 정책](AI_POLICY.md)을 읽어 
 
 [GPL-3.0](LICENSE)(`GPL-3.0-only`)입니다. 시험용 화면의 출처와 이용 조건은 [SOURCES.md](fixtures/screens/SOURCES.md)에 있습니다.
 
-확장 프로그램에 든 것의 출처와 라이선스는 [NOTICE.md](apps/chrome/NOTICE.md)에 있습니다.
+확장 프로그램에 든 것의 출처와 라이선스는 [NOTICE.md](apps/chrome/NOTICE.md)에, 다루는 정보는 [개인정보처리방침](PRIVACY.md)에
+있습니다.
 
 확장 프로그램의 아이콘은 [Gukhanmun 로고](https://github.com/dahlia/gukhanmun/tree/main/artwork)입니다. © 2026 Hong Minhee(洪民憙),
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). 어두운 도구 막대에서도 보이도록 글자 안쪽을 흰색으로 채우고
