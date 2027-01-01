@@ -8,13 +8,21 @@ use std::process::Command;
 
 use sha2::{Digest, Sha256};
 
-/// Path of the asset called `name`. Panics, which fails the build, unless its content matches the lock.
+/// `locked` for build scripts: they run again when the lock or the file changes.
 pub fn asset(name: &str) -> PathBuf {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    println!("cargo:rerun-if-changed={}", root.join("assets.lock").display());
-    let path = fetch(&root, name);
+    let path = locked(name);
+    println!("cargo:rerun-if-changed={}", root().join("assets.lock").display());
     println!("cargo:rerun-if-changed={}", path.display());
     path
+}
+
+/// Path of the asset called `name`. Panics, which fails the build, unless its content matches the lock.
+pub fn locked(name: &str) -> PathBuf {
+    fetch(&root(), name)
+}
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 /// Path of the gukhanmun program for the platform being built for. Call it from a build script.
@@ -26,22 +34,23 @@ pub fn gukhanmun() -> PathBuf {
     } else {
         ("tar.bz2", "gukhanmun")
     };
-    let archive = asset(&format!("gukhanmun-{target}.{extension}"));
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    unpack(&asset(&format!("gukhanmun-{target}.{extension}")), program, &out)
+}
+
+/// Takes `file` out of an archive, puts it in `to` without its folders, and returns its path.
+pub fn unpack(archive: &Path, file: &str, to: &Path) -> PathBuf {
+    fs::create_dir_all(to).expect("create the target folder");
     // The tar that comes with Windows reads zip. The GNU tar that Git puts first in PATH does not.
     let tar = if cfg!(windows) {
         r"C:\Windows\System32\tar.exe"
     } else {
         "tar"
     };
+    let folders = file.matches('/').count().to_string();
     let status = Command::new(tar)
-        .args([
-            OsStr::new("-xf"),
-            archive.as_ref(),
-            OsStr::new("-C"),
-            out.as_ref(),
-            program.as_ref(),
-        ])
+        .args([OsStr::new("-xf"), archive.as_ref(), OsStr::new("-C"), to.as_ref()])
+        .args(["--strip-components", &folders, file])
         .status()
         .expect("run tar");
     assert!(
@@ -49,7 +58,7 @@ pub fn gukhanmun() -> PathBuf {
         "unpacking {} failed: {status}",
         archive.display()
     );
-    out.join(program)
+    to.join(Path::new(file).file_name().expect("file name"))
 }
 
 fn fetch(root: &Path, name: &str) -> PathBuf {

@@ -1,0 +1,15 @@
+[package]
+name = "lens-cli"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+lens-core.workspace = true
+lens-ocr.workspace = true
+png = "0.18"
+serde_json = "1"
+
+[build-dependencies]
+lens-assets.workspace = true

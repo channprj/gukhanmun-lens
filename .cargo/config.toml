@@ -1,0 +1,3 @@
+[env]
+# The ONNX Runtime library is built for macOS 13.4, above rustc's default target.
+MACOSX_DEPLOYMENT_TARGET = "14.0"
