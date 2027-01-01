@@ -152,6 +152,10 @@ impl<'a> Sight<'a> {
             return shifts.find(|&shift| self.is_at(rect, new, shift));
         };
         let prints = new.prints(x, all);
+        // Most of what is not near is nowhere.
+        if !prints.contains(&print) {
+            return None;
+        }
         let top = y as i32 - all.y as i32;
         shifts.find(|&shift| prints[(top + shift) as usize] == print && self.is_at(rect, new, shift))
     }
