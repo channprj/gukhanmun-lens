@@ -132,8 +132,8 @@ fn shift(mut patches: Vec<Patch>, x: i32, y: i32) -> Vec<Patch> {
 /// The boxes of `found` that no reading covers.
 pub fn unread(mut found: Vec<Rect>, known: &[Reading]) -> Vec<Rect> {
     found.retain(|rect| {
-        // The same line gets a slightly different box in every frame.
-        let slack = rect.width.min(rect.height) / 2;
+        // The same line gets a slightly different box in every frame. More than that is what something lay on before.
+        let slack = (rect.width.min(rect.height) / 8).max(3);
         !known.iter().filter(|reading| reading.is_whole).any(|reading| {
             let known = reading.rect;
             rect.x + slack >= known.x

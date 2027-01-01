@@ -344,6 +344,10 @@ impl Screen {
             is_whole: false,
         });
         let open = self.now(open.collect(), frame, &mut Vec::new());
+        // What was read of a part of these lines only stays until they are read.
+        for known in &mut self.known {
+            known.is_whole &= !open.iter().any(|line| line.rect.covers(&known.rect));
+        }
         self.known.extend(open);
         let lost = self.lost(lines, Sight::bare(frame), self.view.sight(), self.scrolled);
         self.look_again(&lost);

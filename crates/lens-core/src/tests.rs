@@ -824,6 +824,40 @@ fn reads_a_line_again_when_it_grows_at_its_start() {
 }
 
 #[test]
+fn reads_a_line_again_when_it_comes_out_from_under_a_header() {
+    const HEADER: u32 = 40;
+    let mut page = frame(400, 400);
+    let whole = write(&mut page, "國家와 歷史", 30, 104);
+    // What is read of the line where the page went `down`.
+    let sight = |down: u32| {
+        let mut sight = sight(&page, down, 200);
+        for (x, y) in (0..HEADER).flat_map(|y| (0..400).map(move |x| (x, y))) {
+            set(&mut sight, x, y, [90, 60, 40, 255]);
+        }
+        let mut line = whole.clone();
+        line.rect.y = (whole.rect.y - down).max(HEADER);
+        line.rect.height = whole.rect.bottom() - down - line.rect.y;
+        (sight, line)
+    };
+    // The page can go on while the line is read.
+    for more in [0, 3] {
+        let mut screen = Screen::new(at(0));
+        for (n, down) in [(0, 70), (100, 60)] {
+            let ((now, line), (later, _)) = (sight(down), sight(down - more));
+            screen.follow(now.picture(), at(n));
+            assert!(is_in(&screen.take(at(n)), line.rect));
+            assert_eq!(unread(vec![line.rect], screen.known()), [line.rect]);
+            screen.expect(&[line.rect], &now);
+            screen.follow(later.picture(), at(n));
+            screen.add(vec![reading(&now, &line)], &now);
+            screen.finish();
+        }
+        let (sight, line) = sight(60 - more);
+        assert_eq!(screen.known(), [reading(&sight, &line)]);
+    }
+}
+
+#[test]
 fn reads_only_what_scrolls_in_below_a_header_that_stays() {
     let mut page = frame(400, 900);
     for row in 0..20 {
