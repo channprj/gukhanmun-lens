@@ -69,8 +69,9 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
         /// The newest picture, and the places in it that changed since the library was asked last.
         var picture: CVPixelBuffer?
         var dirty: [CGRect] = []
-        /// The part of the display that the library got last.
+        /// The part of the display that the library got last, and where the lens was then.
         var part = CGRect.null
+        var followed = CGRect.null
         /// Whether a turn on `frames` will see all this.
         var isQueued = false
     }
@@ -164,7 +165,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
             let old = state
             let area = state.area.insetBy(dx: -Self.margin, dy: -Self.margin).intersection(whole)
             let part = area.applying(CGAffineTransform(scaleX: display.scale, y: display.scale))
-            if state.picture != nil { state.part = part }
+            if state.picture != nil { (state.part, state.followed) = (part, state.area) }
             (state.dirty, state.isQueued) = ([], false)
             return (old, part)
         }
@@ -183,6 +184,10 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
                     engine.lens, first.assumingMemoryBound(to: UInt8.self), stride, UInt32(part.minX), UInt32(part.minY),
                     UInt32(part.width), UInt32(part.height), UInt32(display.scale), isMoved, show, shot)
             }
+            read()
+        } else if old.area != old.followed {
+            // At the edge of the display the lens can change without its margin. Other words are in it, and the title follows
+            // the end of a read.
             read()
         }
         // The words did not change, and elsewhere the picture is newer: the lens can be there next.
