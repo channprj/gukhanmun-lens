@@ -11,6 +11,8 @@
 | Chrome 확장 프로그램 | 웹 페이지의 한자를 바꿉니다. 아래 방법으로 설치해 쓸 수 있습니다 |
 | 데스크톱 렌즈 | 화면 위에 올려 이미지와 다른 앱의 글자까지 바꿉니다. 글자를 읽는 부분까지 만들었고 앱은 아직 없습니다 |
 
+[Gukhanmun](https://gukhanmun.org/)을 변환기로 쓰는 독립 프로젝트입니다. Gukhanmun 프로젝트가 만들거나 보증하지 않습니다.
+
 - [기술 스택](docs/STACK.md): 무엇을 왜 골랐는지, 측정값과 남은 위험
 - [작업 계획](docs/PLAN.md): 작업 단위, 순서, 단위별 통과 조건
 
@@ -60,6 +62,15 @@ node --test apps/chrome/test.mjs
 ```sh
 python3 experiments/bench.py text
 ```
+
+## 기여
+
+AI를 써서 기여할 때는 먼저 [AI 사용 정책](AI_POLICY.md)을 읽어 주세요. 어떤 도구를 얼마나 썼는지 밝히고, 받아들여진 이슈에
+대해서만 직접 확인한 변경을 보내야 합니다.
+
+## 라이선스
+
+[GPL-3.0](LICENSE)(`GPL-3.0-only`)입니다. 시험용 화면의 출처와 이용 조건은 [SOURCES.md](fixtures/screens/SOURCES.md)에 있습니다.
 
 ## 참고
 
