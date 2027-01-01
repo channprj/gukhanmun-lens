@@ -1,0 +1,89 @@
+// Runs each time the toolbar button is pressed: the first run converts the page, the next one restores it.
+// The last value says whether the page is now converted.
+globalThis.gukhanmunLens ??= (() => {
+  const HANJA = /\p{Script=Han}/u;
+  const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
+  const HANGUL = /\p{Script=Hangul}/u;
+  const SKIP = "script, style, noscript, textarea, ruby, [contenteditable], [translate=no], .notranslate";
+  const BLOCK = "p, li, dt, dd, td, th, h1, h2, h3, h4, h5, h6, blockquote, figcaption, section, article, div, body";
+
+  const STEP = 20; // text nodes
+
+  const changed = new WeakMap(); // text node -> { before, after }
+  let active = false;
+
+  /** `japanese` remembers the answer for each block, which may hold thousands of text nodes. */
+  function isForeign(node, japanese) {
+    const element = node.parentElement;
+    // The language of the whole page is often set wrong, and pressing the button says the page is Korean.
+    const marked = element.closest("[lang]");
+    if (marked && marked !== document.documentElement && /^(ja|zh)\b/i.test(marked.lang)) return true;
+    if (KANA.test(node.data)) return true;
+    const block = element.closest(BLOCK);
+    if (!japanese.has(block)) {
+      const text = block?.textContent ?? "";
+      japanese.set(block, KANA.test(text) && !HANGUL.test(text));
+    }
+    return japanese.get(block);
+  }
+
+  function textNodes(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = root.nodeType === Node.TEXT_NODE ? [root] : [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    return nodes;
+  }
+
+  async function convert(roots) {
+    const japanese = new Map();
+    const nodes = [...new Set(roots.flatMap(textNodes))].filter(
+      (node) =>
+        HANJA.test(node.data) &&
+        node.data !== changed.get(node)?.after &&
+        node.parentElement &&
+        !node.parentElement.closest(SKIP) &&
+        !isForeign(node, japanese),
+    );
+    // Text without spaces takes about 0.3 ms per character, so a long page changes step by step from the top.
+    for (let i = 0; i < nodes.length; i += STEP) {
+      const step = replace(nodes.slice(i, i + STEP));
+      // The first reply means the dictionary is loaded. Waiting for every reply makes a page take six times as long.
+      if (i === 0) await step;
+    }
+  }
+
+  async function replace(nodes) {
+    const before = nodes.map((node) => node.data);
+    const after = await chrome.runtime.sendMessage(before);
+    if (!after || !active) return;
+    nodes.forEach((node, i) => {
+      // The page may have changed the text while it was being converted.
+      if (node.data !== before[i] || after[i] === before[i]) return;
+      changed.set(node, { before: before[i], after: after[i] });
+      node.data = after[i];
+    });
+  }
+
+  const observer = new MutationObserver((records) =>
+    convert(records.flatMap((record) => (record.type === "characterData" ? record.target : [...record.addedNodes]))),
+  );
+
+  return {
+    toggle() {
+      active = !active;
+      if (active) {
+        observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+        convert([document.body]);
+      } else {
+        observer.disconnect();
+        for (const node of textNodes(document.body)) {
+          const text = changed.get(node);
+          if (text && node.data === text.after) node.data = text.before;
+        }
+      }
+      return active;
+    },
+  };
+})();
+
+globalThis.gukhanmunLens.toggle();

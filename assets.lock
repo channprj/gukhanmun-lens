@@ -8,3 +8,5 @@ gukhanmun-aarch64-pc-windows-msvc.zip 8a503c0c113570da85f8965ec214dc664fd8d6c2b6
 gukhanmun-x86_64-pc-windows-msvc.zip 61aaf6b858ac64bdfa6e17e0c99bddfb2f833dcc8575fc12bd2ccf5b6f1ed0bb https://github.com/dahlia/gukhanmun/releases/download/0.3.2/gukhanmun-0.3.2-x86_64-pc-windows-msvc.zip
 gukhanmun-aarch64-unknown-linux-musl.tar.bz2 ac605665646a55e23a6e2a3761f7a239d5b7434461b705f1383d50e4df7e3631 https://github.com/dahlia/gukhanmun/releases/download/0.3.2/gukhanmun-0.3.2-aarch64-unknown-linux-musl.tar.bz2
 gukhanmun-x86_64-unknown-linux-musl.tar.bz2 1efe312d3391f182a6fc2ace01f0eae3714e4884325f95e87d39d6f31c2b0030 https://github.com/dahlia/gukhanmun/releases/download/0.3.2/gukhanmun-0.3.2-x86_64-unknown-linux-musl.tar.bz2
+gukhanmun-wasm.tgz 928f0d556dab46a13e8fde9e5dd996888f86bf8d54a15e37bfa22774c39ec03b https://github.com/dahlia/gukhanmun/releases/download/0.3.2/gukhanmun-wasm-0.3.2.tgz
+gukhanmun-stdict-fst.tgz 910480c8cceb1791f290c242e7a92c57b2f89570da2516f25cb449e10cc24b3d https://github.com/dahlia/gukhanmun/releases/download/0.3.2/gukhanmun-stdict-fst-0.3.2.tgz
