@@ -1,0 +1,17 @@
+[package]
+name = "lens-ffi"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+lens-core.workspace = true
+lens-gukhanmun.workspace = true
+lens-ocr.workspace = true
+
+[dev-dependencies]
+png = "0.18"

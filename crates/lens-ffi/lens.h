@@ -1,0 +1,37 @@
+// What an app calls to read the screen under a lens. The library is built from crates/lens-ffi.
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct Lens Lens;
+
+/// A box to paint over the screen and the hangul to draw in it, in pixels from the top left of the newest frame.
+typedef struct {
+    uint32_t x, y, width, height;
+    /// UTF-8. Gone when `LensShow` returns.
+    const char *_Nonnull hangul;
+    uint8_t foreground_red, foreground_green, foreground_blue;
+    uint8_t background_red, background_green, background_blue;
+} LensPatch;
+
+/// Gets everything to draw over the newest frame, in place of what was drawn before. Calls come one at a time and in
+/// order, on the thread that called the library. Copy the patches and return: the library waits, and calling it from
+/// here hangs.
+typedef void (*LensShow)(void *_Nullable context, const LensPatch *_Nullable patches, size_t count);
+
+/// Loads the models and starts gukhanmun, in about 0.1 s. Both paths are absolute: the program and `readings.gukfst`.
+/// NULL when it fails. It stays for the life of the process. Writing to a gukhanmun that died raises SIGPIPE, so the
+/// app must ignore that signal first.
+Lens *_Nullable lens_new(const char *_Nonnull program, const char *_Nonnull readings);
+
+/// Takes a new frame and shows what is already known about it, in milliseconds. `bgra` holds `height` rows of `stride`
+/// bytes, and `scale` is the number of pixels per point, 1 or 2. Call it from one thread.
+void lens_follow(Lens *_Nonnull lens, const uint8_t *_Nonnull bgra, size_t stride, uint32_t width, uint32_t height,
+                 uint32_t scale, LensShow _Nonnull show, void *_Nullable context);
+
+/// Reads the lines of the newest frame that are not known yet and shows them as they are read. Call it from a second
+/// thread after every `lens_follow`; it returns at once when there is nothing to read. False when reading failed, and
+/// then the text that could not be read stays as it is on the screen.
+bool lens_read(Lens *_Nonnull lens, LensShow _Nonnull show, void *_Nullable context);

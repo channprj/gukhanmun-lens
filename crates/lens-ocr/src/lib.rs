@@ -7,7 +7,7 @@ use std::ptr;
 use std::sync::Mutex;
 use std::thread;
 
-use lens_core::{Frame, Line};
+use lens_core::{Frame, Line, Rect};
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::session::builder::AutoDevicePolicy;
@@ -39,7 +39,17 @@ impl Ocr {
 
     /// Lines of `frame`, top to bottom and left to right. Columns of text side by side come out row by row.
     pub fn read(&mut self, frame: &Frame) -> Result<Vec<Line>, Error> {
-        let boxes = self.detector.find(frame)?;
+        let boxes = self.find(frame)?;
+        self.read_lines(frame, boxes)
+    }
+
+    /// Boxes around the lines of `frame`, in the order of `read`.
+    pub fn find(&mut self, frame: &Frame) -> Result<Vec<Rect>, Error> {
+        self.detector.find(frame)
+    }
+
+    /// The text in each of `boxes`.
+    pub fn read_lines(&mut self, frame: &Frame, boxes: Vec<Rect>) -> Result<Vec<Line>, Error> {
         let mut lines = vec![None; boxes.len()];
         let queue = Mutex::new(lines.iter_mut().zip(boxes));
         let charset = &self.charset;

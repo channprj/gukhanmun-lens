@@ -269,6 +269,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lens-ffi"
+version = "0.0.0"
+dependencies = [
+ "lens-core",
+ "lens-gukhanmun",
+ "lens-ocr",
+ "png",
+]
+
+[[package]]
 name = "lens-gukhanmun"
 version = "0.0.0"
 dependencies = [

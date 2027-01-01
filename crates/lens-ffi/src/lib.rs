@@ -1,0 +1,208 @@
+//! The C interface of the lens. `lens.h` says what each function promises.
+
+mod lens;
+
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::{ptr, slice};
+
+use lens_core::{Frame, Reading};
+
+use lens::Lens;
+
+#[repr(C)]
+pub struct LensPatch {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    hangul: *const c_char,
+    foreground: [u8; 3],
+    background: [u8; 3],
+}
+
+type LensShow = unsafe extern "C" fn(*mut c_void, *const LensPatch, usize);
+
+/// # Safety
+/// `program` and `readings` are C strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lens_new(program: *const c_char, readings: *const c_char) -> *mut Lens {
+    // SAFETY: the caller promises it.
+    let [program, readings] = [program, readings].map(|path| unsafe { CStr::from_ptr(path) }.to_str());
+    guard(|| {
+        let lens = Lens::new(Path::new(program?), Path::new(readings?))?;
+        Ok(Box::into_raw(Box::new(lens)))
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+/// # Safety
+/// `lens` comes from `lens_new`, `bgra` holds `height` rows of `stride` bytes, and `show` takes `context`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lens_follow(
+    lens: &Lens,
+    bgra: *const u8,
+    stride: usize,
+    width: u32,
+    height: u32,
+    scale: u32,
+    show: LensShow,
+    context: *mut c_void,
+) {
+    // SAFETY: the caller promises it.
+    let rows = unsafe { slice::from_raw_parts(bgra, stride * height as usize) };
+    guard(|| {
+        let mut bgra = Vec::with_capacity((width * height * 4) as usize);
+        for row in rows.chunks_exact(stride) {
+            bgra.extend_from_slice(&row[..width as usize * 4]);
+        }
+        let frame = Frame { width, height, bgra };
+        lens.follow(frame, scale, &|readings| {
+            // SAFETY: the caller promises it.
+            unsafe { hand_over(readings, show, context) }
+        });
+        Ok(())
+    });
+}
+
+/// # Safety
+/// `lens` comes from `lens_new`, and `show` takes `context`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lens_read(lens: &Lens, show: LensShow, context: *mut c_void) -> bool {
+    guard(|| {
+        lens.read(&|readings| {
+            // SAFETY: the caller promises it.
+            unsafe { hand_over(readings, show, context) }
+        })
+    })
+    .is_some()
+}
+
+/// # Safety
+/// `show` takes `context`.
+unsafe fn hand_over(readings: &[Reading], show: LensShow, context: *mut c_void) {
+    let patches = || readings.iter().flat_map(|reading| &reading.patches);
+    let hangul: Vec<CString> = patches()
+        .map(|patch| CString::new(patch.hangul.as_str()).unwrap_or_default())
+        .collect();
+    let patches: Vec<LensPatch> = patches()
+        .zip(&hangul)
+        .map(|(patch, hangul)| LensPatch {
+            x: patch.rect.x,
+            y: patch.rect.y,
+            width: patch.rect.width,
+            height: patch.rect.height,
+            hangul: hangul.as_ptr(),
+            foreground: patch.foreground,
+            background: patch.background,
+        })
+        .collect();
+    // SAFETY: the caller promises it, and the patches live through the call.
+    unsafe { show(context, patches.as_ptr(), patches.len()) };
+}
+
+/// The result of `work`, or `None` when it fails. A panic ends here too: it must not take the app with it.
+fn guard<T>(work: impl FnOnce() -> Result<T, lens_ocr::Error>) -> Option<T> {
+    match catch_unwind(AssertUnwindSafe(work)) {
+        Ok(Ok(value)) => Some(value),
+        Ok(Err(error)) => {
+            eprintln!("lens: {error}");
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+    use std::io::BufReader;
+
+    use super::*;
+
+    type Shown = Vec<Vec<(u32, String)>>;
+
+    /// Keeps the top and the hangul of every patch of each call.
+    unsafe extern "C" fn keep(context: *mut c_void, patches: *const LensPatch, count: usize) {
+        // SAFETY: `calls` passes a `Shown`, and the library passes `count` patches.
+        let (shown, patches) = unsafe {
+            (
+                &mut *context.cast::<Shown>(),
+                slice::from_raw_parts(patches, count),
+            )
+        };
+        let text = |patch: &LensPatch| {
+            unsafe { CStr::from_ptr(patch.hangul) }
+                .to_str()
+                .unwrap()
+                .to_owned()
+        };
+        shown.push(patches.iter().map(|patch| (patch.y, text(patch))).collect());
+    }
+
+    /// What following and then reading `bgra` shows.
+    fn calls(lens: *mut Lens, bgra: &[u8], width: u32) -> [Shown; 2] {
+        let (mut followed, mut read) = (Shown::new(), Shown::new());
+        let stride = width as usize * 4;
+        // SAFETY: `lens` is not null, `bgra` holds whole rows, and `keep` takes a `Shown`.
+        unsafe {
+            let height = (bgra.len() / stride) as u32;
+            let context = (&raw mut followed).cast();
+            lens_follow(&*lens, bgra.as_ptr(), stride, width, height, 1, keep, context);
+            assert!(lens_read(&*lens, keep, (&raw mut read).cast()));
+        }
+        [followed, read]
+    }
+
+    #[test]
+    fn reads_a_screen_once() {
+        let path = |path: &str| CString::new(path).unwrap();
+        let (program, readings) = (path(lens_gukhanmun::PROGRAM), path(lens_gukhanmun::READINGS));
+        // SAFETY: both are C strings.
+        let lens = unsafe {
+            assert!(lens_new(path("/nowhere").as_ptr(), readings.as_ptr()).is_null());
+            lens_new(program.as_ptr(), readings.as_ptr())
+        };
+        assert!(!lens.is_null());
+
+        let screen = "../../fixtures/screens/05-textview-reconstruction-essay-myungjo.png";
+        let mut png = png::Decoder::new(BufReader::new(File::open(screen).unwrap()))
+            .read_info()
+            .unwrap();
+        let mut rgb = vec![0; png.output_buffer_size().unwrap()];
+        let width = png.next_frame(&mut rgb).unwrap().width;
+        let bgra: Vec<u8> = rgb
+            .as_chunks()
+            .0
+            .iter()
+            .flat_map(|&[r, g, b]| [b, g, r, 255])
+            .collect();
+
+        // Lines appear as they are read, and nothing is read twice.
+        let [followed, read] = calls(lens, &bgra, width);
+        assert_eq!(followed, [[]]);
+        assert!(read.len() > 1 && read[0].len() < read[read.len() - 1].len());
+        let all = read.last().unwrap();
+        assert!(all.iter().any(|(_, hangul)| hangul == "희망"), "{all:?}");
+        let [followed, read] = calls(lens, &bgra, width);
+        assert_eq!((followed.last(), read.len()), (Some(all), 0));
+
+        // Scrolled, the words that are still whole move at once.
+        let scrolled = &bgra[5 * width as usize * 4..];
+        let [followed, _] = calls(lens, scrolled, width);
+        let moved: Vec<_> = all.iter().map(|(y, hangul)| (y - 5, hangul.clone())).collect();
+        assert!(followed[0].len() > moved.len() / 2);
+        assert!(followed[0].iter().all(|patch| moved.contains(patch)));
+
+        // Another area, and back: known lines do not need the models.
+        calls(lens, &vec![255; 64 * 64 * 4], 64);
+        let [followed, read] = calls(lens, &bgra, width);
+        assert_eq!((followed, read.len()), (vec![vec![]], 1));
+        let mut again = read[0].clone();
+        again.sort();
+        let mut all = all.clone();
+        all.sort();
+        assert_eq!(again, all);
+    }
+}
