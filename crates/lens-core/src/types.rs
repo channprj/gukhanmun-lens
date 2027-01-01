@@ -13,12 +13,27 @@ pub struct Rect {
 }
 
 impl Rect {
+    /// All of `frame`, in its own places.
+    pub fn of(frame: &Frame) -> Rect {
+        Rect {
+            x: 0,
+            y: 0,
+            width: frame.width,
+            height: frame.height,
+        }
+    }
+
     pub fn right(&self) -> u32 {
         self.x + self.width
     }
 
     pub fn bottom(&self) -> u32 {
         self.y + self.height
+    }
+
+    /// Whether a line in here runs from the top down.
+    pub fn is_column(&self) -> bool {
+        self.height * 2 > self.width * 3
     }
 
     pub fn touches(&self, other: &Rect) -> bool {
@@ -93,6 +108,17 @@ impl Frame {
         }
     }
 
+    /// The part of the frame in `rect` with its right side up, so that a column of text runs from left to right.
+    pub fn turned(&self, rect: Rect) -> Frame {
+        let columns = (rect.x..rect.right()).rev();
+        let bgra = columns.flat_map(|x| (rect.y..rect.bottom()).flat_map(move |y| self.pixel(x, y)));
+        Frame {
+            width: rect.height,
+            height: rect.width,
+            bgra: bgra.collect(),
+        }
+    }
+
     /// The frame at one pixel per point, where `scale` is the pixels per point it has now.
     pub fn at_1x(&self, scale: u32) -> Cow<'_, Frame> {
         if scale == 1 {
@@ -122,7 +148,7 @@ impl Frame {
 pub struct Line {
     pub rect: Rect,
     pub text: String,
-    /// Horizontal center of each `char` of `text`, in frame pixels.
+    /// Center of each `char` of `text`, in frame pixels: how far right it is in a row, and how far down in a column.
     pub centers: Vec<f32>,
 }
 

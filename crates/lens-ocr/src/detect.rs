@@ -123,11 +123,12 @@ fn boxes(map: &[f32], width: usize, height: usize) -> Vec<Rect> {
     reading_order(found)
 }
 
+/// Rows from the top down, and what stands side by side from left to right. Columns go from right to left.
 fn reading_order(mut boxes: Vec<Rect>) -> Vec<Rect> {
     let middle = |b: &Rect| b.y + b.height / 2;
     boxes.sort_by_key(middle);
     for row in boxes.chunk_by_mut(|above, next| middle(next) < above.y + above.height) {
-        row.sort_by_key(|b| b.x);
+        row.sort_by_key(|b| if b.is_column() { u32::MAX - b.x } else { b.x });
     }
     boxes
 }

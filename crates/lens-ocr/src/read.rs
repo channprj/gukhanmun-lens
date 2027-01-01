@@ -1,9 +1,10 @@
 //! Reads the characters in one line of text.
 
-use lens_core::{Frame, Line, Rect, pitch};
+use lens_core::{Frame, Line, Rect};
 
 use crate::Error;
 use crate::engine::Scorer;
+use crate::marks::Marks;
 
 pub const HEIGHT: usize = 48;
 /// Memory grows with the width the model sees at once, so a longer line is read in pieces.
@@ -11,17 +12,38 @@ const MAX_WIDTH: usize = 960;
 
 pub struct Reader(pub Scorer);
 
+/// A character that the model sees in a line.
+#[derive(Clone, Copy, Debug)]
+pub struct Seen {
+    pub char: char,
+    /// How far right its center is.
+    pub center: f32,
+    pub score: f32,
+}
+
 impl Reader {
     pub fn read(&mut self, frame: &Frame, rect: Rect, charset: &[String]) -> Result<Line, Error> {
-        let mut line = Line {
-            rect,
-            text: String::new(),
-            centers: Vec::new(),
-        };
-        let mut add = |text: &str, center: f32| {
-            line.text.push_str(text);
-            line.centers.extend(text.chars().map(|_| center));
-        };
+        if rect.is_column() {
+            // The model knows columns that lie on their side.
+            let turned = frame.turned(rect);
+            let all = Rect::of(&turned);
+            let seen = self.read_row(&turned, all, charset)?;
+            // A single one is a narrow character such as 1, which looks like 一 on its side.
+            if seen.len() > 1 {
+                let marks = Marks::new(&turned, all, true);
+                let seen = self.read_upright(&turned, &marks, seen, charset)?;
+                return Ok(line(rect, marks.space(seen), rect.y as f32));
+            }
+        }
+        let mut seen = self.read_row(frame, rect, charset)?;
+        let marks = Marks::new(frame, rect, false);
+        marks.find_ones(&mut seen);
+        Ok(line(rect, marks.space(seen), 0.0))
+    }
+
+    /// What the model sees in a line that runs from left to right.
+    pub fn read_row(&mut self, frame: &Frame, rect: Rect, charset: &[String]) -> Result<Vec<Seen>, Error> {
+        let mut seen = Vec::new();
         for (piece, space_after) in pieces(frame, rect) {
             let width = (piece.width as usize * HEIGHT).div_ceil(piece.height as usize);
             let stride = Scorer::stride(width);
@@ -32,33 +54,31 @@ impl Reader {
             for run in best.chunk_by(|a, b| a.0 == b.0) {
                 if run[0].0 != 0 {
                     let center = piece.x as f32 + (start as f32 + run.len() as f32 / 2.0) * step;
-                    add(&charset[run[0].0], center);
+                    let score = run.iter().map(|(_, score)| *score).fold(f32::MIN, f32::max);
+                    let chars = charset[run[0].0].chars();
+                    seen.extend(chars.map(|char| Seen { char, center, score }));
                 }
                 start += run.len();
             }
             if space_after {
-                add(" ", (piece.x + piece.width) as f32);
+                seen.push(Seen {
+                    char: ' ',
+                    center: piece.right() as f32,
+                    score: 0.0,
+                });
             }
         }
-        join_hanja(&mut line);
-        Ok(line)
+        Ok(seen)
     }
 }
 
-/// Drops the spaces that the model sees between hanja that stand as close as any others. They would split words, and
-/// 學 年 reads as 학 연.
-fn join_hanja(line: &mut Line) {
-    let text: Vec<char> = line.text.chars().collect();
-    let is_hanja = |at: usize| matches!(text.get(at), Some('\u{4e00}'..='\u{9fff}'));
-    // On the sample screens this leaves 1 of 11 such spaces and takes 2 of 107 real ones. At 1.25 it would take 14.
-    let least = 1.15 * pitch(&text, line);
-    let keep = |at: usize| {
-        let is_between = text[at] == ' ' && at > 0 && is_hanja(at - 1) && is_hanja(at + 1);
-        !is_between || line.centers[at + 1] - line.centers[at - 1] >= least
-    };
-    let kept: Vec<usize> = (0..text.len()).filter(|&at| keep(at)).collect();
-    line.centers = kept.iter().map(|&at| line.centers[at]).collect();
-    line.text = kept.into_iter().map(|at| text[at]).collect();
+/// `seen` as a line in `rect`, with its centers `offset` further on.
+fn line(rect: Rect, seen: Vec<Seen>, offset: f32) -> Line {
+    Line {
+        rect,
+        text: seen.iter().map(|seen| seen.char).collect(),
+        centers: seen.iter().map(|seen| seen.center + offset).collect(),
+    }
 }
 
 /// Cuts a long line at the widest gap in the second half of each piece. True means the gap is as wide as a space.
@@ -127,31 +147,4 @@ fn axis(from: usize, to: usize) -> Vec<(usize, usize, f32)> {
             (first, (first + 1).min(from - 1), position - first as f32)
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn joins_hanja_that_stand_together() {
-        // What the model gave for 金氏의 學校 第三學年.
-        let mut line = Line {
-            rect: Rect {
-                x: 8,
-                y: 14,
-                width: 136,
-                height: 19,
-            },
-            text: "金 氏의 學校 第三 學 年".into(),
-            centers: [19, 25, 32, 44, 54, 63, 76, 87, 95, 108, 114, 123, 130, 136]
-                .map(|x| x as f32)
-                .into(),
-        };
-        join_hanja(&mut line);
-        // The one before 學年 is as wide as some real ones.
-        assert_eq!(line.text, "金氏의 學校 第三 學年");
-        assert_eq!(line.centers[..3], [19.0, 32.0, 44.0]);
-        assert_eq!(line.centers.len(), line.text.chars().count());
-    }
 }

@@ -1,9 +1,11 @@
 //! Reads the lines of text in a frame. Nothing uses the network.
 
+mod column;
 mod detect;
 #[cfg_attr(target_os = "macos", path = "coreml.rs")]
 #[cfg_attr(not(target_os = "macos"), path = "onnx.rs")]
 mod engine;
+mod marks;
 mod read;
 
 use std::path::Path;
