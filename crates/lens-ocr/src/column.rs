@@ -90,6 +90,10 @@ fn is_unsure(seen: &[Seen], chars: Range<usize>) -> bool {
             .chain(seen.get(chars.end))
             .map(|seen| seen.char)
     };
+    // A year in large type can read as 110110, without its 年.
+    if run.len() == seen.len() {
+        return true;
+    }
     // Otherwise these are digits or letters, which do lie on their side.
     near().chain(run.iter().map(|seen| seen.char)).any(is_hanja) && !near().any(|c| c.is_ascii_alphanumeric())
 }

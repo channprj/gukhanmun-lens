@@ -147,7 +147,18 @@ impl Marks {
         }
         cells.retain(|cell| !cell.is_empty());
         cells.reverse();
-        cells
+        // 〇 can touch the next one.
+        let split = |cell: Range<u32>| {
+            let ink = self.ink(cell.clone());
+            let count = (ink.len() as f32 / self.size).round().max(1.0) as u32;
+            let cut = move |at: u32| match at {
+                0 => cell.start,
+                at if at == count => cell.end,
+                at => ink.start + ink.len() as u32 * at / count,
+            };
+            (0..count).map(move |at| cut(at)..cut(at + 1))
+        };
+        cells.into_iter().flat_map(split).collect()
     }
 
     fn pitch(&self, seen: &[Seen]) -> f32 {
@@ -313,5 +324,10 @@ mod tests {
             cells[0].end.abs_diff(16) < 2 && cells[1].end.abs_diff(32) < 2,
             "{cells:?}"
         );
+        // 二〇年 without a gap after the circle.
+        let marks = self::marks(48, &[2..4, 12..14, 17..47]);
+        let cells = marks.cells(0..48);
+        assert_eq!(cells.len(), 3, "{cells:?}");
+        assert!(cells[1].end.abs_diff(32) < 2, "{cells:?}");
     }
 }
