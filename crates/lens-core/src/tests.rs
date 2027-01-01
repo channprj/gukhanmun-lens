@@ -683,6 +683,26 @@ fn follows_what_scrolled_and_changed_its_color_while_it_was_read() {
 }
 
 #[test]
+fn reads_what_the_edge_cut_while_lines_were_looked_for() {
+    let texts = ["國文의 글", "歷史가 길다"];
+    // Afterwards the edge cuts the blank space below the second line.
+    let (first, lines) = screen(&texts, 230);
+    let mut later = frame(400, 300);
+    for (text, y) in texts.iter().zip([238, 278]) {
+        write(&mut later, text, 20, y);
+    }
+    let mut screen = Screen::new(at(0));
+    screen.follow(first.clone(), at(0));
+    screen.take(at(0));
+    screen.follow(later, at(1));
+    screen.expect(&boxes(&lines), &first);
+    screen.add(lines.clone(), &first);
+    screen.finish();
+    assert_eq!(screen.known().len(), 1);
+    assert!(is_in(&screen.take(at(9)), lines[1].rect));
+}
+
+#[test]
 fn reads_anew_what_comes_back_at_the_edge() {
     let (page, readings) = screen(&["國文의 글"], 60);
     let height = SIZE + 40;

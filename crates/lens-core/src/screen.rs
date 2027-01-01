@@ -224,13 +224,14 @@ impl Screen {
 
     /// Notes the `lines` of `frame` that are going to be read, to know where they are by then.
     pub fn expect(&mut self, lines: &[Rect], frame: &Frame) {
-        let lines = lines.iter().map(|&rect| Reading {
+        let open = lines.iter().map(|&rect| Reading {
             rect,
             patches: Vec::new(),
             is_whole: false,
         });
-        let lines = follow(lines.collect(), frame, &self.frame, self.scrolled);
-        self.known.extend(lines);
+        let open = follow(open.collect(), frame, &self.frame, self.scrolled);
+        self.known.extend(open);
+        self.look_for_lost(lines.to_vec(), frame, self.scrolled);
     }
 
     /// Has the lines read again that were expected and are still on the screen, but whose reading was not for what they
