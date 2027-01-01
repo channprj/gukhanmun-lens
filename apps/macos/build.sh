@@ -22,8 +22,8 @@ tar -xjf .cache/gukhanmun-aarch64-apple-darwin.tar.bz2 -C "$contents/Helpers" gu
 cp crates/lens-gukhanmun/readings.gukfst "$contents/Resources/"
 
 for size in 16 32 128; do
-    sips -z $size $size apps/chrome/icon.png --out target/AppIcon.iconset/icon_${size}x$size.png >/dev/null
-    sips -z $((size * 2)) $((size * 2)) apps/chrome/icon.png \
+    sips -z $size $size apps/chrome/static/icon.png --out target/AppIcon.iconset/icon_${size}x$size.png >/dev/null
+    sips -z $((size * 2)) $((size * 2)) apps/chrome/static/icon.png \
         --out target/AppIcon.iconset/icon_${size}x$size@2x.png >/dev/null
 done
 iconutil -c icns target/AppIcon.iconset -o "$contents/Resources/AppIcon.icns"
