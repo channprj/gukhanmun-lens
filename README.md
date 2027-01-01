@@ -8,23 +8,39 @@
 
 | | 상태 |
 |---|---|
-| Chrome 확장 프로그램 | 웹 페이지의 한자를 바꿉니다. 아래 방법으로 설치해 쓸 수 있습니다 |
+| 브라우저 확장 프로그램 | 웹 페이지의 한자를 바꿉니다. Chromium 기반 브라우저를 먼저 지원하며, 아래 방법으로 설치해 쓸 수 있습니다 |
 | 데스크톱 렌즈 | 화면 위에 올려 이미지와 다른 앱의 글자까지 바꿉니다. 글자를 읽고 한글로 바꾸는 부분까지 만들었고 앱은 아직 없습니다 |
 
 - [기술 스택](docs/STACK.md): 무엇을 왜 골랐는지, 측정값과 남은 위험
 - [작업 계획](docs/PLAN.md): 작업 단위, 순서, 단위별 통과 조건
 
-## Chrome 확장 프로그램
+## 브라우저 확장 프로그램
 
-Rust 1.94 이상이 필요합니다. 변환기와 사전은 처음 한 번만 내려받고 해시를 확인합니다.
+지금은 Chrome, Brave, Edge, 웨일처럼 Chromium을 바탕으로 만든 120 버전 이상의 브라우저만 지원합니다. 시험은 Chrome과 Brave에서
+합니다. Firefox와 Safari에서는 아직 쓸 수 없습니다.
+
+Node 24 이상과 pnpm이 필요합니다.
 
 ```sh
-cargo run -p lens-assets
+cd apps/chrome
+pnpm install
+pnpm build
 ```
 
-1. Chrome에서 `chrome://extensions`를 열고 **개발자 모드**를 켭니다.
-2. **압축해제된 확장 프로그램을 로드합니다**를 눌러 `apps/chrome` 폴더를 고릅니다.
+1. 브라우저에서 `chrome://extensions`를 열고 **개발자 모드**를 켭니다.
+2. **압축해제된 확장 프로그램을 로드합니다**를 눌러 `apps/chrome/dist` 폴더를 고릅니다.
 3. 국한문 페이지에서 도구 막대의 아이콘이나 `Alt+Shift+H`를 누릅니다. 다시 누르면 원래 글자로 돌아갑니다.
+
+한 번 켠 사이트는 기억합니다. 새로고침하거나 다른 페이지로 옮기거나 다음에 다시 와도 켜져 있고, 그 사이트에서 끄면 잊습니다.
+글자를 바꾸면 화면 위 가운데에 3초 동안 알림이 뜹니다. 마우스를 올려 두면 사라지지 않고, 원래 글자로 되돌리는 버튼이 나옵니다.
+
+도구 막대의 아이콘을 오른쪽 클릭하고 **옵션**을 누르면 설정이 열립니다.
+
+- 사이트를 기억하는 기능과 알림을 따로 켜고 끕니다.
+- 도메인을 적으면 그 도메인과 하위 도메인에서 저절로 켜집니다.
+- 기억한 사이트를 하나씩 끄거나 지웁니다.
+
+누르지 않아도 켜려면 모든 사이트에 접근하는 권한이 필요합니다. 글자를 바꾸는 코드는 켠 사이트의 페이지에서만 실행합니다.
 
 ## 화면 글자 읽기
 
@@ -49,10 +65,11 @@ cargo build --release
 /usr/bin/time -l target/release/lens-cli read fixtures/screens/*.png > /dev/null
 ```
 
-확장 프로그램은 실제 Chrome에서 확인합니다.
+확장 프로그램은 실제 Chrome에서 확인합니다. 다른 브라우저는 `CHROME`에 실행 파일의 경로를 적습니다.
 
 ```sh
-node --test apps/chrome/test.mjs
+cd apps/chrome
+pnpm test
 ```
 
 변환기의 속도는 Apple silicon Mac에서 이렇게 잽니다.
@@ -70,7 +87,7 @@ AI를 써서 기여할 때는 먼저 [AI 사용 정책](AI_POLICY.md)을 읽어 
 
 [GPL-3.0](LICENSE)(`GPL-3.0-only`)입니다. 시험용 화면의 출처와 이용 조건은 [SOURCES.md](fixtures/screens/SOURCES.md)에 있습니다.
 
-확장 프로그램에 든 것의 출처와 라이선스는 [NOTICE.md](apps/chrome/NOTICE.md)에, 다루는 정보는 [개인정보처리방침](PRIVACY.md)에
+확장 프로그램에 든 것의 출처와 라이선스는 [NOTICE.md](apps/chrome/static/NOTICE.md)에, 다루는 정보는 [개인정보처리방침](PRIVACY.md)에
 있습니다.
 
 확장 프로그램의 아이콘은 [Gukhanmun 로고](https://github.com/dahlia/gukhanmun/tree/main/artwork)입니다. © 2026 Hong Minhee(洪民憙),

@@ -1,0 +1,21 @@
+{
+  "name": "gukhanmun-lens-chrome",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "node build.ts && tsc",
+    "test": "pnpm build && tsc -p test && node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "@gukhanmun/stdict-fst": "0.3.2",
+    "@gukhanmun/wasm": "0.3.2"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.3.10",
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
+  }
+}

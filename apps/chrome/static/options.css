@@ -1,0 +1,669 @@
+@property --x {
+  syntax: "<length-percentage>";
+  inherits: true;
+  initial-value: 0px;
+}
+@property --y {
+  syntax: "<length-percentage>";
+  inherits: true;
+  initial-value: 0px;
+}
+
+:root {
+  --page: oklch(0.985 0.002 172);
+  --card: #fff;
+  --text: oklch(0.21 0.012 172);
+  --quiet: oklch(0.49 0.014 172);
+  --line: oklch(0.91 0.005 172);
+  --fill: oklch(0.955 0.005 172);
+  --off: oklch(0.66 0.01 172);
+  --accent: oklch(0.52 0.085 172);
+  --on-accent: #fff;
+  --glow: oklch(0.52 0.085 172 / 0.16);
+  --wrong: oklch(0.52 0.19 25);
+  --shadow: 0 1px 2px rgb(10 30 24 / 0.04), 0 12px 32px -12px rgb(10 30 24 / 0.1);
+  --spring: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%,
+    1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%,
+    0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+  --sans: "Pretendard Variable", Pretendard, system-ui, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+  --serif: "Noto Serif KR", AppleMyungjo, Batang, "Noto Serif CJK KR", serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: oklch(0.15 0.006 172);
+    --card: oklch(0.185 0.007 172);
+    --text: oklch(0.96 0.004 172);
+    --quiet: oklch(0.71 0.012 172);
+    --line: oklch(0.28 0.008 172);
+    --fill: oklch(0.235 0.008 172);
+    --off: oklch(0.52 0.01 172);
+    --accent: oklch(0.84 0.078 172);
+    --on-accent: oklch(0.24 0.04 172);
+    --glow: oklch(0.84 0.078 172 / 0.16);
+    --wrong: oklch(0.76 0.13 25);
+    --shadow: 0 16px 40px -16px rgb(0 0 0 / 0.5);
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+body {
+  min-height: 100vh;
+  overflow-x: clip;
+  color: var(--text);
+  background: var(--page);
+  font: 400 15px/1.6 var(--sans);
+  letter-spacing: -0.01em;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The switches would otherwise slide into their stored state. */
+body:not(.ready) {
+  visibility: hidden;
+}
+
+main {
+  position: relative;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 28px 20px 40px;
+}
+
+/* Dots that fade out behind the lens. */
+main::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 50% auto;
+  width: 100vw;
+  height: 400px;
+  translate: -50%;
+  background: radial-gradient(circle, var(--line) 1px, transparent 1.5px) center / 20px 20px;
+  mask: radial-gradient(560px 220px at 50% 50%, #000, transparent);
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+header img {
+  border-radius: 7px;
+}
+
+h1,
+h2 {
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+h1 {
+  font-size: 16px;
+}
+
+h1 span {
+  margin-left: 2px;
+  color: var(--quiet);
+  font-weight: 400;
+}
+
+h2 {
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+/* The lens */
+
+#lens {
+  --x: 22%;
+  --y: 50%;
+  --radius: calc(var(--size) * 1.55);
+  --size: min(44px, (100vw - 40px) / 17);
+  position: relative;
+  display: grid;
+  justify-content: center;
+  margin: 12px 0 28px;
+  font-size: var(--size);
+  line-height: 1;
+  cursor: default;
+  user-select: none;
+  animation: sweep 5s cubic-bezier(0.5, 0, 0.5, 1) 0.6s 4 alternate backwards;
+}
+
+#lens.held {
+  animation: none;
+  transition: --x 0.15s ease-out, --y 0.3s ease-out;
+}
+
+#lens > * {
+  grid-area: 1 / 1;
+}
+
+#lens > :not(.glass) {
+  display: flex;
+  justify-content: center;
+  width: calc(min(100vw, 880px) - 40px);
+  padding: calc(var(--radius) * 1.25) 0;
+}
+
+#lens span {
+  width: 1em;
+  text-align: center;
+  white-space: pre;
+}
+
+#lens span:nth-child(8),
+#lens span:nth-child(10),
+#lens span:nth-child(16) {
+  width: 0.4em;
+}
+
+.hanja {
+  font-family: var(--serif);
+  mask: radial-gradient(circle at var(--x) var(--y), transparent calc(var(--radius) - 0.5px), #000 var(--radius));
+}
+
+.hangul {
+  --inside: calc(var(--radius) / 1.14);
+  font-weight: 600;
+  transform: scale(1.14);
+  transform-origin: var(--x) var(--y);
+  mask: radial-gradient(circle at var(--x) var(--y), #000 calc(var(--inside) - 0.5px), transparent var(--inside));
+}
+
+.hangul .word {
+  color: var(--accent);
+}
+
+.glass {
+  position: absolute;
+  top: calc(var(--y) - var(--radius));
+  left: calc(var(--x) - var(--radius));
+  width: calc(var(--radius) * 2);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 22%, var(--card), var(--fill));
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    inset 0 -10px 20px -10px var(--glow),
+    0 18px 40px -14px rgb(10 30 24 / 0.35);
+}
+
+@keyframes sweep {
+  from {
+    --x: 22%;
+  }
+  to {
+    --x: 80%;
+  }
+}
+
+/* Cards */
+
+.cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: start;
+  gap: 4px 20px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.card > :not([role="switch"]) {
+  grid-column: 1;
+}
+
+.card p {
+  color: var(--quiet);
+  font-size: 14px;
+  text-wrap: pretty;
+}
+
+.card > [role="switch"] {
+  grid-area: 2 / 2;
+  margin-top: 1px;
+}
+
+.wide {
+  grid-column: 1 / -1;
+  grid-template-columns: 1fr;
+}
+
+/* The border lights up near the pointer, on the cards next to it as well. */
+.card::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  background: radial-gradient(220px circle at var(--x, -999px) var(--y, -999px), var(--accent), transparent);
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0;
+  transition: opacity 0.4s;
+  pointer-events: none;
+}
+
+.cards:hover .card::after {
+  opacity: 1;
+}
+
+/* Pictures of what each switch does. They move while the pointer or the focus is on the card. */
+
+.card > .art {
+  grid-column: 1 / -1;
+  height: 150px;
+  margin: -22px -22px 18px;
+  padding: 26px 32px 0;
+  overflow: hidden;
+  border-radius: 17px 17px 0 0;
+  background: linear-gradient(var(--fill), transparent);
+  mask: linear-gradient(#000 60%, transparent);
+  transition: filter 0.3s, opacity 0.3s;
+}
+
+.card:has(> input:not(:checked)) > .art {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+
+.window {
+  position: relative;
+  max-width: 320px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.window p {
+  width: 92%;
+  height: 8px;
+  margin-top: 12px;
+  border-radius: 4px;
+  background: var(--fill);
+  transform-origin: left;
+}
+
+.window p:nth-child(3) {
+  width: 74%;
+}
+
+.window p:nth-child(4) {
+  width: 84%;
+}
+
+.window b {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--on-accent);
+  background: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 16px;
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.bar span {
+  flex: 1;
+  padding: 7px 11px;
+  border-radius: 99px;
+  background: var(--fill);
+}
+
+.reload,
+.remove {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 8a5 5 0 1 1-1.5-3.6L13 5.8M13 2.6v3.2H9.8'/%3E%3C/svg%3E");
+}
+
+.reload,
+.remove::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  mask: var(--icon) center / contain;
+}
+
+.telling .window p:nth-child(2) {
+  margin-top: 46px;
+}
+
+.pill {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px 4px 4px;
+  border-radius: 99px;
+  color: #f3f6f5;
+  background: rgb(12 15 14 / 0.94);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 8px 20px -6px rgb(0 0 0 / 0.4);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  translate: -50%;
+}
+
+.pill b {
+  color: oklch(0.24 0.04 172);
+  background: oklch(0.84 0.078 172);
+}
+
+.card:has(:checked):is(:hover, :focus-within) {
+  .reload {
+    animation: spin 3.6s ease-in-out infinite;
+  }
+  .reloading p {
+    animation: load 3.6s ease-out infinite;
+  }
+  .reloading p:nth-child(3) {
+    animation-delay: 0.08s;
+  }
+  .reloading p:nth-child(4) {
+    animation-delay: 0.16s;
+  }
+  .reloading b {
+    animation: stay 3.6s ease-out infinite;
+  }
+  .pill {
+    animation: tell 4.4s infinite;
+  }
+}
+
+@keyframes spin {
+  25%,
+  to {
+    rotate: 1turn;
+  }
+}
+@keyframes load {
+  0%,
+  22% {
+    transform: scaleX(0);
+  }
+  40%,
+  to {
+    transform: none;
+  }
+}
+@keyframes stay {
+  0%,
+  22% {
+    box-shadow: 0 0 0 0 var(--accent);
+  }
+  55%,
+  to {
+    box-shadow: 0 0 0 9px transparent;
+  }
+}
+@keyframes tell {
+  0% {
+    opacity: 0;
+    transform: translateY(-46px) scale(0.86);
+    animation-timing-function: var(--spring);
+  }
+  22%,
+  86% {
+    opacity: 1;
+    transform: none;
+  }
+  94%,
+  to {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.94);
+  }
+}
+
+/* Controls */
+
+label {
+  cursor: pointer;
+}
+
+[role="switch"] {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  border-radius: 12px;
+  background: var(--off);
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+[role="switch"]::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: 18px;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);
+  transition: translate 0.55s var(--spring), width 0.15s;
+}
+
+[role="switch"]:checked {
+  background: var(--accent);
+}
+
+[role="switch"]:checked::before {
+  translate: 16px;
+  background: var(--card);
+}
+
+[role="switch"]:active::before {
+  width: 22px;
+}
+
+[role="switch"]:checked:active::before {
+  translate: 12px;
+}
+
+form {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+#domain {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--off);
+  border-radius: 12px;
+  color: inherit;
+  background: var(--page);
+  font: inherit;
+  letter-spacing: inherit;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+#domain::placeholder {
+  color: var(--quiet);
+}
+
+#domain:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 4px var(--glow);
+}
+
+#domain[aria-invalid="true"] {
+  border-color: var(--wrong);
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--wrong) 16%, transparent);
+}
+
+form button {
+  height: 44px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 12px;
+  color: var(--page);
+  background: var(--text);
+  font: inherit;
+  font-weight: 600;
+  letter-spacing: inherit;
+  cursor: pointer;
+  transition: scale 0.4s var(--spring), opacity 0.15s;
+}
+
+form button:hover {
+  opacity: 0.86;
+}
+
+form button:active {
+  scale: 0.96;
+}
+
+:is(button, [role="switch"]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+#message {
+  min-height: 22px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+form:has([aria-invalid="true"]) + #message {
+  color: var(--wrong);
+}
+
+ul {
+  display: grid;
+  margin-bottom: -10px;
+  padding: 0;
+  list-style: none;
+}
+
+li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 52px;
+  overflow: hidden;
+  animation: appear 0.5s var(--spring) backwards;
+}
+
+li + li {
+  border-top: 1px solid var(--line);
+}
+
+li span {
+  flex: 1;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.2s;
+}
+
+li:has(input:not(:checked)) span {
+  color: var(--quiet);
+}
+
+@keyframes appear {
+  from {
+    height: 0;
+    opacity: 0;
+  }
+}
+
+.remove {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M4 4l8 8M12 4l-8 8'/%3E%3C/svg%3E");
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-right: 2px;
+  border: 0;
+  border-radius: 9px;
+  color: var(--quiet);
+  background: none;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+
+.remove:hover {
+  color: var(--text);
+  background: var(--fill);
+}
+
+.empty {
+  padding: 18px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  text-align: center;
+}
+
+ul:not(:empty) + .empty {
+  display: none;
+}
+
+footer {
+  margin-top: 22px;
+  color: var(--quiet);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* High contrast mode replaces the backgrounds that these are drawn with. */
+[role="switch"],
+.remove::before {
+  forced-color-adjust: none;
+}
+
+@media (max-width: 640px) {
+  .cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <meta name="color-scheme" content="light dark" />
+    <title>국한문 렌즈 설정</title>
+    <link rel="icon" href="icon.png" />
+    <link rel="stylesheet" href="options.css" />
+    <script type="module" src="options.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="icon.png" alt="" width="28" height="28" />
+        <h1>국한문 렌즈 <span>설정</span></h1>
+      </header>
+
+      <div
+        id="lens"
+        role="img"
+        aria-label="國漢文混用으로 쓴 大韓民國의 歷史가 렌즈 안에서 국한문혼용으로 쓴 대한민국의 역사로 보입니다"
+      >
+        <div class="glass"></div>
+      </div>
+
+      <div class="cards">
+        <section class="card">
+          <div class="art reloading" aria-hidden="true">
+            <div class="window">
+              <div class="bar"><i class="reload"></i><span>blog.example.com</span><b>한</b></div>
+              <p></p>
+              <p></p>
+              <p></p>
+            </div>
+          </div>
+          <h2><label for="remember">켠 사이트 기억하기</label></h2>
+          <p id="remember-note">
+            한 번 켠 사이트는 새로고침하거나 다음에 다시 와도 켜져 있습니다. 그 사이트에서 끄면 잊습니다.
+          </p>
+          <input type="checkbox" role="switch" id="remember" aria-describedby="remember-note" />
+        </section>
+
+        <section class="card">
+          <div class="art telling" aria-hidden="true">
+            <div class="window">
+              <div class="pill"><b>한</b><span>Translated gukhanmun</span></div>
+              <p></p>
+              <p></p>
+              <p></p>
+            </div>
+          </div>
+          <h2><label for="toast">바꾸면 알려 주기</label></h2>
+          <p id="toast-note">페이지의 한자를 한글로 바꾸면 화면 위 가운데에 3초 동안 알림을 띄웁니다.</p>
+          <input type="checkbox" role="switch" id="toast" aria-describedby="toast-note" />
+        </section>
+
+        <section class="card wide">
+          <h2 id="sites-title">자동으로 켤 사이트</h2>
+          <p>여기에 적은 도메인과 그 하위 도메인에서는 페이지를 열 때마다 저절로 켜집니다.</p>
+          <form novalidate>
+            <input
+              id="domain"
+              aria-label="도메인"
+              aria-describedby="message"
+              placeholder="example.com"
+              inputmode="url"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+            />
+            <button>추가</button>
+          </form>
+          <p id="message" role="status"></p>
+          <ul id="sites" aria-labelledby="sites-title"></ul>
+          <p class="empty">아직 없습니다. 위에 도메인을 적어 추가하세요.</p>
+        </section>
+      </div>
+
+      <footer>설정과 사이트 목록은 이 기기에만 저장됩니다.</footer>
+    </main>
+  </body>
+</html>

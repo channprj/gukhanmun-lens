@@ -42,7 +42,7 @@ impl Converter {
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
         let mut dates = date::write_in_digits(&mut text);
-        dates.extend(date::write_years(&mut text));
+        dates.extend(date::write_units(&mut text));
 
         let mut question = String::from("<p>");
         for &c in &text {
@@ -155,6 +155,16 @@ mod tests {
                 "십년전에 오년간, 10년간, 삼십 년래, 2026년말",
             ),
             ("年末에 年間 計劃", "연말에 연간 계획"),
+            (
+                "同一年齡, 第一 年長者, 100萬 年金과 30 年金利, 1997年金融危機",
+                "동일연령, 제일 연장자, 100만 연금과 30 년금리, 1997년금융위기",
+            ),
+            (
+                "千兩과 三兩〇五分, 一兩日, 第三 兩國",
+                "천냥과 삼냥공오분, 일양일, 제삼 양국",
+            ),
+            ("壹金參拾萬원, 拾六條", "일금삼십만원, 십육조"),
+            ("全州李氏 李東林氏", "전주이씨 이동림씨"),
         ] {
             assert_eq!(read(&mut converter, line), hangul, "{line}");
         }

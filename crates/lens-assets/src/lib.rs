@@ -17,7 +17,7 @@ pub fn asset(name: &str) -> PathBuf {
 }
 
 /// Path of the asset called `name`. Panics, which fails the build, unless its content matches the lock.
-pub fn locked(name: &str) -> PathBuf {
+fn locked(name: &str) -> PathBuf {
     fetch(&root(), name)
 }
 
@@ -39,7 +39,7 @@ pub fn gukhanmun() -> PathBuf {
 }
 
 /// Takes `file` out of an archive, puts it in `to` without its folders, and returns its path.
-pub fn unpack(archive: &Path, file: &str, to: &Path) -> PathBuf {
+fn unpack(archive: &Path, file: &str, to: &Path) -> PathBuf {
     fs::create_dir_all(to).expect("create the target folder");
     // The tar that comes with Windows reads zip. The GNU tar that Git puts first in PATH does not.
     let tar = if cfg!(windows) {
