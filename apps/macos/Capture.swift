@@ -102,7 +102,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
         let isFirst = latest.withLock { $0.number != number }
         lens_follow(
             engine.lens, base.assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRow(pixels),
-            UInt32(CVPixelBufferGetWidth(pixels)), UInt32(CVPixelBufferGetHeight(pixels)), UInt32(scale),
+            0, 0, UInt32(CVPixelBufferGetWidth(pixels)), UInt32(CVPixelBufferGetHeight(pixels)), UInt32(scale),
             isFirst, show, &shot)
         read()
     }

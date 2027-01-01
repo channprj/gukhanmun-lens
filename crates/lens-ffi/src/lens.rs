@@ -13,6 +13,9 @@ const STEP: usize = 4;
 /// well when the edge cuts it.
 const CONTEXT: u32 = 48;
 
+/// Gets all lines that are known, and where on the display the frame is that they are in.
+type Show<'a> = &'a dyn Fn(&[Reading], [u32; 2]);
+
 /// Reads what is under the lens. One thread follows the screen while another reads it.
 pub struct Lens {
     state: Mutex<State>,
@@ -23,6 +26,8 @@ pub struct Lens {
 
 struct State {
     screen: Screen,
+    /// Where on the display the frame is.
+    origin: [u32; 2],
     /// Pixels per point.
     scale: u32,
     /// Frames that differed from the one before.
@@ -42,6 +47,7 @@ impl Lens {
         Ok(Lens {
             state: Mutex::new(State {
                 screen: Screen::new(Instant::now()),
+                origin: [0; 2],
                 scale: 1,
                 count: 0,
             }),
@@ -54,20 +60,24 @@ impl Lens {
         })
     }
 
-    /// `bgra` holds rows of `stride` bytes, of which the first `width` pixels count. `again` shows also what has not
+    /// `bgra` holds rows that are `stride` bytes apart, of which the first `width` pixels count. `again` shows also what has not
     /// changed.
     pub fn follow(
         &self,
         bgra: &[u8],
         stride: usize,
+        origin: [u32; 2],
         width: u32,
         scale: u32,
         again: bool,
-        show: &dyn Fn(&[Reading]),
+        show: Show,
     ) {
-        let rows = || bgra.chunks_exact(stride).map(|row| &row[..width as usize * 4]);
+        let rows = || bgra.chunks(stride).map(|row| &row[..width as usize * 4]);
         let height = rows().len() as u32;
         let mut state = lock(&self.state);
+        if state.origin != origin {
+            (state.screen, state.origin) = (Screen::new(Instant::now()), origin);
+        }
         let old = state.screen.frame();
         // The system sends the same frame again when something else on the display changes.
         let is_same = (old.width, old.height) == (width, height)
@@ -84,12 +94,12 @@ impl Lens {
             self.followed.notify_one();
         }
         if !is_same || again {
-            show(state.screen.known());
+            show(state.screen.known(), state.origin);
         }
     }
 
     /// Reads what is at rest on the newest frame. Waits for the rest of it, or for a newer frame.
-    pub fn read(&self, show: &dyn Fn(&[Reading])) -> Result<(), Error> {
+    pub fn read(&self, show: Show) -> Result<(), Error> {
         let mut engine = lock(&self.engine);
         let mut state = lock(&self.state);
         let count = state.count;
@@ -129,12 +139,12 @@ impl Lens {
         frame: &Frame,
         scale: u32,
         known: &[Reading],
-        show: &dyn Fn(&[Reading]),
+        show: Show,
     ) -> Result<(), Error> {
         let add = |readings| {
             let mut state = lock(&self.state);
             state.screen.add(readings, frame);
-            show(state.screen.known());
+            show(state.screen.known(), state.origin);
         };
         let small = frame.at_1x(scale);
         let (mut seen, mut new) = (Vec::new(), Vec::new());

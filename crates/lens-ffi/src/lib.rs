@@ -38,12 +38,15 @@ pub unsafe extern "C" fn lens_new(program: *const c_char, readings: *const c_cha
 }
 
 /// # Safety
-/// `lens` comes from `lens_new`, `bgra` holds `height` rows of `stride` bytes, and `show` takes `context`.
+/// `lens` comes from `lens_new`, `bgra` holds `width` pixels in each of `height` rows that are `stride` bytes apart, and
+/// `show` takes `context`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lens_follow(
     lens: &Lens,
     bgra: *const u8,
     stride: usize,
+    x: u32,
+    y: u32,
     width: u32,
     height: u32,
     scale: u32,
@@ -51,12 +54,14 @@ pub unsafe extern "C" fn lens_follow(
     show: LensShow,
     context: *mut c_void,
 ) {
+    // The last row ends where the picture can end too.
+    let size = stride * (height as usize).saturating_sub(1) + width as usize * 4;
     // SAFETY: the caller promises it.
-    let bgra = unsafe { slice::from_raw_parts(bgra, stride * height as usize) };
+    let bgra = unsafe { slice::from_raw_parts(bgra, size) };
     guard(|| {
-        lens.follow(bgra, stride, width, scale, again, &|readings| {
+        lens.follow(bgra, stride, [x, y], width, scale, again, &|readings, origin| {
             // SAFETY: the caller promises it.
-            unsafe { hand_over(readings, show, context) }
+            unsafe { hand_over(readings, origin, show, context) }
         });
         Ok(())
     });
@@ -67,9 +72,9 @@ pub unsafe extern "C" fn lens_follow(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lens_read(lens: &Lens, show: LensShow, context: *mut c_void) -> bool {
     guard(|| {
-        lens.read(&|readings| {
+        lens.read(&|readings, origin| {
             // SAFETY: the caller promises it.
-            unsafe { hand_over(readings, show, context) }
+            unsafe { hand_over(readings, origin, show, context) }
         })
     })
     .is_some()
@@ -77,7 +82,7 @@ pub unsafe extern "C" fn lens_read(lens: &Lens, show: LensShow, context: *mut c_
 
 /// # Safety
 /// `show` takes `context`.
-unsafe fn hand_over(readings: &[Reading], show: LensShow, context: *mut c_void) {
+unsafe fn hand_over(readings: &[Reading], [x, y]: [u32; 2], show: LensShow, context: *mut c_void) {
     let patches = || readings.iter().flat_map(|reading| &reading.patches);
     let hangul: Vec<CString> = patches()
         .map(|patch| CString::new(patch.hangul.as_str()).unwrap_or_default())
@@ -85,8 +90,8 @@ unsafe fn hand_over(readings: &[Reading], show: LensShow, context: *mut c_void) 
     let patches: Vec<LensPatch> = patches()
         .zip(&hangul)
         .map(|(patch, hangul)| LensPatch {
-            x: patch.rect.x,
-            y: patch.rect.y,
+            x: x + patch.rect.x,
+            y: y + patch.rect.y,
             width: patch.rect.width,
             height: patch.rect.height,
             hangul: hangul.as_ptr(),
@@ -149,6 +154,8 @@ mod tests {
                 &*lens,
                 bgra.as_ptr(),
                 stride,
+                0,
+                0,
                 width,
                 height,
                 1,
