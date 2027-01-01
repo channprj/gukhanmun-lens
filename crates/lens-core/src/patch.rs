@@ -127,25 +127,50 @@ pub fn pitch(text: &[char], line: &Line) -> f32 {
     middle.map_or(height * 0.7, |middle| middle.min(height))
 }
 
-/// The insides of parentheses that only repeat the hangul before them, as in 이종근(李琮根).
+/// The insides of parentheses that only repeat the hangul before them, as in 이종근(李琮根). One of the two parentheses can
+/// be missing, and one character in three can be another one, because reading is not always right.
 fn glosses(text: &[char], spans: &[Span]) -> Vec<Range<usize>> {
-    let opens = (0..text.len()).filter(|&at| matches!(text[at], '(' | '（'));
-    opens
-        .filter_map(|open| {
-            let length = text[open..].iter().position(|c| matches!(c, ')' | '）'))?;
-            let inside = open + 1..open + length;
-            let mut hangul = String::new();
-            let mut at = inside.start;
-            for span in spans.iter().filter(|span| inside.contains(&span.chars.start)) {
-                hangul.extend(text.get(at..span.chars.start)?);
-                hangul.push_str(&span.hangul);
-                at = span.chars.end;
-            }
-            hangul.extend(text.get(at..inside.end)?);
-            let before: String = text[..open].iter().collect();
-            (!hangul.is_empty() && before.trim_end().ends_with(&hangul)).then_some(inside)
-        })
-        .collect()
+    let is_hanja = |c: &char| matches!(c, '㐀'..='鿿');
+    let is_open = |c: &char| matches!(c, '(' | '（');
+    let is_close = |c: &char| matches!(c, ')' | '）');
+    let inside = |at: usize| {
+        let (before, after) = (&text[..at], &text[at + 1..]);
+        if is_open(&text[at]) {
+            let end = after.iter().position(is_close);
+            let end = end.or_else(|| after.iter().position(|c| !is_hanja(c)));
+            Some(at + 1..at + 1 + end.unwrap_or(after.len()))
+        } else if is_close(&text[at]) {
+            let start = before.iter().rposition(|c| !is_hanja(c))?;
+            (!is_open(&text[start])).then_some(start + 1..at)
+        } else {
+            None
+        }
+    };
+    let is_gloss = |inside: &Range<usize>| {
+        let mut hangul: Vec<char> = Vec::new();
+        let mut at = inside.start;
+        for span in spans.iter().filter(|span| inside.contains(&span.chars.start)) {
+            hangul.extend(&text[at.min(span.chars.start)..span.chars.start]);
+            hangul.extend(span.hangul.chars());
+            at = span.chars.end;
+        }
+        hangul.extend(&text[at.min(inside.end)..inside.end]);
+        let before = text[..inside.start].iter().rev();
+        let before = before.skip_while(|c| is_open(c) || c.is_whitespace());
+        let same = before
+            .zip(hangul.iter().rev())
+            .filter(|(a, b)| sounds_same(**a, **b));
+        !hangul.is_empty() && same.count() * 3 >= hangul.len() * 2
+    };
+    (0..text.len()).filter_map(inside).filter(is_gloss).collect()
+}
+
+/// Whether two hangul are the same, or can be for one hanja: 李 is 리, and 이 where a word begins.
+pub fn sounds_same(a: char, b: char) -> bool {
+    // ㄴ, ㄹ and ㅇ. There are 588 hangul for each initial.
+    let can_change =
+        |c: char| ('가'..='힣').contains(&c) && matches!((c as u32 - '가' as u32) / 588, 2 | 5 | 11);
+    a == b || can_change(a) && can_change(b) && (a as u32).abs_diff(b as u32).is_multiple_of(588)
 }
 
 /// The blank column next to the word at `chars`: before it when `side` is -1, after it when `side` is 1.
@@ -157,25 +182,31 @@ fn gap(frame: &Frame, line: &Line, text: &[char], pitch: f32, chars: &Range<usiz
     };
     let center = line.centers[center];
     let neighbor = neighbor.filter(|&at| text.get(at).is_some_and(|c| !c.is_whitespace()));
-    let reach = pitch / 4.0;
-    let (guess, start) = match neighbor.map(|at| line.centers[at]) {
-        // After a narrow mark such as “ the middle lies inside the word. Beyond the center of the mark is its other side,
-        // but only the center of a slash is sure enough to rule that out. Others can lie inside the word.
+    let half = pitch / 2.0;
+    // The centers are a few pixels off, so the blank column can be a bit further in or out.
+    let near = |guess: f32| guess - half / 2.0..guess + half / 2.0;
+    let (guess, range) = match neighbor.map(|at| line.centers[at]) {
+        // Beyond the center of a narrow mark such as “ is its other side, but only the center of a slash is sure enough to
+        // rule that out. Others can lie inside the word.
         Some(neighbor) if side < 0 => {
-            let middle = (center + neighbor) / 2.0;
+            let guess = center - pitch * 0.45;
             let is_slash = text[chars.start - 1] == '/';
             let start = if is_slash {
                 neighbor
             } else {
                 neighbor.min(center - pitch * 0.6)
             };
-            ((center - pitch * 0.45).min(middle).max(start), start)
+            (guess.max(start), start.max(near(guess).start)..near(guess).end)
         }
-        Some(neighbor) => ((center + neighbor) / 2.0, 0.0),
-        // The centers are a few pixels off. In a space, too far is better than too close.
-        None => (center + side as f32 * pitch * 0.65, 0.0),
+        // Not in the middle when that is further away, because there can be a mark between the two that was not read.
+        Some(neighbor) => {
+            let guess = ((center + neighbor) / 2.0).min(center + half);
+            (guess, near(guess))
+        }
+        None if side < 0 => (center - half, center - pitch..center - half / 2.0),
+        None => (center + half, center + half / 2.0..center + pitch),
     };
-    (start.max(guess - reach) as u32..=(guess + reach) as u32)
+    (range.start as u32..=range.end as u32)
         .map(|x| x.clamp(rect.x, rect.right() - 1))
         .min_by_key(|&x| {
             (
@@ -188,8 +219,8 @@ fn gap(frame: &Frame, line: &Line, text: &[char], pitch: f32, chars: &Range<usiz
 
 /// How much the pixels change down the column `x`. An underline adds the same to every column.
 fn change(frame: &Frame, rect: Rect, x: u32) -> u32 {
-    let greens = (rect.y..rect.bottom() - 1).map(|y| [y, y + 1].map(|y| frame.pixel(x, y)[1]));
-    greens.map(|[a, b]| u32::from(a.abs_diff(b))).sum()
+    let pairs = (rect.y..rect.bottom() - 1).map(|y| [y, y + 1].map(|y| frame.pixel(x, y)));
+    pairs.map(|[a, b]| u32::from(contrast(a, b))).sum()
 }
 
 /// Covers the word of `span` from its top to its bottom, and between the blank columns at its sides.

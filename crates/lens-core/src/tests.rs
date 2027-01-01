@@ -1,6 +1,7 @@
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
+use crate::patch::sounds_same;
 use crate::sight::{Sight, View};
 use crate::tint::is_tinted;
 use crate::*;
@@ -347,7 +348,13 @@ fn covers_the_ends_of_strokes_on_a_short_line() {
         ..write(&mut frame, "國文", 20, 20)
     };
     let patches = patches(&frame, &line, &spans("國文"));
-    assert_eq!((patches[0].rect.y, patches[0].rect.bottom()), (19, 21 + SIZE));
+    let all = Rect {
+        x: 19,
+        y: 19,
+        width: 2 * SIZE + 1,
+        height: SIZE + 2,
+    };
+    assert_eq!(patches[0].rect, all);
 }
 
 #[test]
@@ -496,6 +503,37 @@ fn takes_no_half_wide_bracket_for_a_character() {
 }
 
 #[test]
+fn leaves_a_mark_that_was_not_read() {
+    // 한(國文化民)의 without the parentheses.
+    let mut frame = frame(400, 60);
+    let left = write(&mut frame, "한", 20, 20);
+    let word = write(&mut frame, "國文化民", 20 + SIZE + 6, 20);
+    let right = write(&mut frame, "의", word.rect.right() + 3, 20);
+    let marks = [word.rect.x - 1, word.rect.right()];
+    for (x, y) in marks.iter().flat_map(|x| (17..SIZE + 23).map(move |y| (*x, y))) {
+        set(&mut frame, x, y, BLACK);
+    }
+    let line = Line {
+        rect: Rect {
+            width: right.rect.right() - left.rect.x,
+            ..left.rect
+        },
+        text: "한國文化民의".into(),
+        centers: [&left, &word, &right]
+            .iter()
+            .flat_map(|line| line.centers.clone())
+            .collect(),
+    };
+    let patches = patches(&frame, &line, &spans(&line.text));
+    let Rect { x, y, height, .. } = patches[0].rect;
+    assert!(
+        marks[0] < x && patches[0].rect.right() <= marks[1],
+        "{patches:?} {marks:?}"
+    );
+    assert_eq!((y, height), (19, SIZE + 2));
+}
+
+#[test]
 fn leaves_what_it_should_not_change() {
     let count = |text: &str, x, y| {
         let mut frame = frame(400, 60);
@@ -516,6 +554,17 @@ fn leaves_what_it_should_not_change() {
     assert_eq!(count("한한한(李琮根)과 國文", 20, 20), 1);
     assert_eq!(count("한한 한한（國文 文化）", 20, 20), 0);
     assert_eq!(count("우리말(國文)", 20, 20), 1);
+    // A parenthesis that was not read, and a hanja that was read as another one.
+    assert_eq!(count("한한한李琮根)과 國文", 20, 20), 1);
+    assert_eq!(count("한한한(李琮根", 20, 20), 0);
+    assert_eq!(count("한국한(李琮根)", 20, 20), 0);
+    assert_eq!(count("한국(李琮)", 20, 20), 1);
+    assert!(
+        sounds_same('리', '이')
+            && sounds_same('로', '노')
+            && !sounds_same('리', '기')
+            && !sounds_same('리', '노')
+    );
     // A menu button, and text that looks like one.
     assert_eq!(count("三", 20, 20), 0);
     assert_eq!(count("三 차림표", 20, 20), 0);
