@@ -19,6 +19,8 @@ const REACH: usize = 3;
 const PAUSE: Duration = Duration::from_millis(500);
 /// The least time between any two readings. A page that scrolls shows a little more of its next line in every frame.
 const GAP: Duration = Duration::from_millis(100);
+/// More than the blank rows below and above the text in the box of a line.
+const EDGE: u32 = 2 * TILE;
 /// Places of the old frame that are looked for in the new one. Some hold what moves by itself or is gone.
 const STRIPS: usize = 8;
 /// Wide enough for a few characters, so that text is found only where it is.
@@ -167,14 +169,16 @@ impl Screen {
             let width = STRIP_WIDTH.min(old.width - rect.x);
             Rect { width, ..rect }
         });
-        let mut distances: Vec<i32> = strips
-            // A blank strip is everywhere.
-            .filter(|strip| ink(old, *strip, old.pixel(strip.x, strip.y), INK).is_some())
-            .filter_map(|strip| shifts(old).find(|&shift| is_at(strip, old, &self.frame, shift)))
+        // A blank strip is everywhere.
+        let strips = strips.filter(|strip| ink(old, *strip, old.pixel(strip.x, strip.y), INK).is_some());
+        let mut distances: Vec<Option<i32>> = strips
+            .map(|strip| shifts(old).find(|&shift| is_at(strip, old, &self.frame, shift)))
             .collect();
         distances.sort_unstable();
-        let same = distances.chunk_by(|a, b| a == b).max_by_key(|same| same.len());
-        same.map_or(0, |same| same[0])
+        // What moves by itself can look like something that scrolled, but not in most places.
+        let most = distances.get(distances.len() / 2).copied().flatten();
+        let count = distances.iter().filter(|&&distance| distance == most).count();
+        most.filter(|_| count * 2 > distances.len()).unwrap_or(0)
     }
 
     /// Notes that the tiles `changed` did so now, and which of them move.
@@ -297,10 +301,15 @@ fn around(at: usize, reach: usize, columns: usize, count: usize) -> impl Iterato
         .flat_map(move |y| near(at % columns, columns).map(move |x| y * columns + x))
 }
 
-/// The top in `old` of what `rect` shows, when it scrolled by `distance`. `Some(None)` when it came in over the edge.
+/// The top in `old` of what `rect` shows, when it scrolled by `distance`. `Some(None)` when it came in over the edge, or
+/// was so near to it that the edge may have cut a line there.
 fn came_from(rect: Rect, old: &Frame, new: &Frame, distance: i32) -> Option<Option<u32>> {
     let top = rect.y.checked_add_signed(-distance);
-    match top.filter(|top| top + rect.height <= old.height) {
+    let is_inside = |top: u32| match distance {
+        ..0 => top + rect.height + EDGE <= old.height,
+        _ => top >= EDGE,
+    };
+    match top.filter(|&top| is_inside(top)) {
         Some(top) => is_same(rect, new, old, top).then_some(Some(top)),
         None => Some(None),
     }

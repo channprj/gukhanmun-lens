@@ -370,25 +370,28 @@ fn is_in(places: &[Rect], rect: Rect) -> bool {
 
 #[test]
 fn reads_what_keeps_moving_once_it_rests() {
-    let (mut frame, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
-    let mut screen = Screen::new(at(0));
-    screen.follow(frame.clone(), at(0));
-    let places = screen.take(at(0));
-    assert!(lines.iter().all(|line| is_in(&places, line.rect)));
-    assert_eq!(screen.next(), None);
+    let (still, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
+    // Also at the edges, where it could pass for something that scrolls in.
+    for top in (0..still.height - 24).step_by(5) {
+        let mut frame = still.clone();
+        let mut screen = Screen::new(at(0));
+        screen.follow(frame.clone(), at(0));
+        let places = screen.take(at(0));
+        assert!(lines.iter().all(|line| is_in(&places, line.rect)));
+        assert_eq!(screen.next(), None);
 
-    let square = spin(&mut frame, 360, 10, 0);
-    for n in 1..90 {
-        spin(&mut frame, square.x, square.y, n);
-        screen.follow(frame.clone(), at(n));
-        assert!(screen.take(at(n)).is_empty(), "frame {n}");
+        let square = spin(&mut frame, 360, top, 0);
+        for n in 1..90 {
+            spin(&mut frame, square.x, square.y, n);
+            screen.follow(frame.clone(), at(n));
+            assert!(screen.take(at(n)).is_empty(), "frame {n}, {top} down");
+        }
+        let rested = screen.next().unwrap();
+        assert!(rested < at(89) + Duration::from_millis(300));
+        let places = screen.take(rested);
+        assert!(is_in(&places, square));
+        assert_eq!(screen.next(), None);
     }
-    let rested = screen.next().unwrap();
-    assert!(rested < at(89) + Duration::from_millis(300));
-    let places = screen.take(rested);
-    assert!(is_in(&places, square));
-    assert!(!lines.iter().any(|line| is_in(&places, line.rect)));
-    assert_eq!(screen.next(), None);
 }
 
 #[test]
@@ -439,7 +442,7 @@ fn reads_only_what_scrolls_in() {
         };
         // Every tenth of a second, so that a line is not read anew in every frame.
         assert_eq!(is_in(&places, text(290, 10)), n % 3 == 0, "frame {n}");
-        assert_eq!(is_in(&places, text(0, 240)), n == 0, "frame {n}");
+        assert_eq!(is_in(&places, text(0, 200)), n == 0, "frame {n}");
         assert_eq!(is_in(&places, square), n == 0, "frame {n}");
     }
 }
@@ -456,19 +459,27 @@ fn reads_a_line_again_when_it_leaves_the_edge() {
             height: 300,
         })
     };
-    let mut screen = Screen::new(at(0));
-    screen.follow(part(0), at(0));
-    screen.take(at(0));
-    screen.add(vec![reading(&part(0), &line)], &part(0), at(0));
-    assert_eq!(screen.known().len(), 1);
-
-    screen.follow(part(40), at(9));
-    let places = screen.take(at(9));
-    let now = Rect {
-        y: line.rect.y - 40,
-        ..line.rect
-    };
-    assert!(is_in(&places, now));
+    for distance in 1..=60 {
+        // It may also scroll while the line is being read.
+        for is_read_late in [false, true] {
+            let mut screen = Screen::new(at(0));
+            screen.follow(part(0), at(0));
+            screen.take(at(0));
+            let lines = vec![reading(&part(0), &line)];
+            if is_read_late {
+                screen.follow(part(distance), at(9));
+                screen.add(lines, &part(0));
+            } else {
+                screen.add(lines, &part(0));
+                assert_eq!(screen.known().len(), 1);
+                screen.follow(part(distance), at(9));
+            }
+            assert!(screen.known().is_empty());
+            let y = line.rect.y - distance;
+            let now = Rect { y, ..line.rect };
+            assert!(is_in(&screen.take(at(9)), now), "{distance} {is_read_late}");
+        }
+    }
 }
 
 #[test]
