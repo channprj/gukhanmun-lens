@@ -9,8 +9,9 @@ pub const INK: u8 = 24;
 
 /// What to draw over the hanja of `line`. Hangul and everything else stays uncovered.
 pub fn patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
-    if !line.rect.is_column() {
-        return row_patches(frame, line, spans);
+    // A single character is read upright, and its center tells how far right it is, also in a tall box.
+    if !line.rect.is_column() || line.text.chars().count() == 1 {
+        return row_patches(frame, line, spans, false);
     }
     // A column is a row when it lies on its side, except that its characters do too. The blank around it tells whether
     // the edge of the frame cuts it.
@@ -35,7 +36,7 @@ pub fn patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
         text: line.text.clone(),
         centers: line.centers.iter().map(|y| y - part.y as f32).collect(),
     };
-    let mut patches = row_patches(&frame.turned(part), &row, spans);
+    let mut patches = row_patches(&frame.turned(part), &row, spans, true);
     for Patch { rect, is_column, .. } in &mut patches {
         *is_column = true;
         *rect = Rect {
@@ -48,7 +49,8 @@ pub fn patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
     patches
 }
 
-fn row_patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
+/// `is_turned` says whether the characters lie on their side.
+fn row_patches(frame: &Frame, line: &Line, spans: &[Span], is_turned: bool) -> Vec<Patch> {
     let text: Vec<char> = line.text.chars().collect();
     if is_japanese(&text) {
         return Vec::new();
@@ -68,7 +70,7 @@ fn row_patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
     let mut patches: Vec<Patch> = spans
         .iter()
         .filter(|span| !glosses.iter().any(|gloss| gloss.contains(&span.chars.start)) && !touches_quote(span))
-        .filter_map(|span| patch(frame, line, &text, pitch, paper, span))
+        .filter_map(|span| patch(frame, line, &text, pitch, paper, span, is_turned))
         .collect();
 
     // 一 is not as tall as 國, but its hangul is, and all words of a line stand at one height.
@@ -96,7 +98,7 @@ fn is_japanese(text: &[char]) -> bool {
 
 /// Whether the word is likely a picture on a button, alone or before its name. A menu button reads as 三 and a folder as
 /// 日, as surely as text does.
-fn is_icon(text: &[char], chars: &Range<usize>, ink: Rect) -> bool {
+fn is_icon(text: &[char], chars: &Range<usize>, width: u32, height: u32) -> bool {
     *chars == (0..1)
         && text.get(1).is_none_or(|c| c.is_whitespace())
         && match text[0] {
@@ -104,7 +106,7 @@ fn is_icon(text: &[char], chars: &Range<usize>, ink: Rect) -> bool {
             '一' | '二' | '三' => !text[1..].iter().any(|c| ('㐀'..='鿿').contains(c)),
             '口' | '曰' | '田' | '回' | '呂' | '品' | '全' | '曲' => true,
             // As text these are narrow, and stand alone where a table asks for a date.
-            '日' | '目' => ink.width >= ink.height,
+            '日' | '目' => width >= height,
             _ => false,
         }
 }
@@ -198,6 +200,7 @@ fn patch(
     pitch: f32,
     paper: [u8; 4],
     span: &Span,
+    is_turned: bool,
 ) -> Option<Patch> {
     let rect = line.rect;
     let [left, right] = [-1, 1].map(|side| gap(frame, line, text, pitch, &span.chars, side));
@@ -279,7 +282,12 @@ fn patch(
         ..inside
     };
     let ink = self::ink(frame, inside, background, ink)?;
-    if is_icon(text, &span.chars, ink) {
+    let (width, height) = if is_turned {
+        (ink.height, ink.width)
+    } else {
+        (ink.width, ink.height)
+    };
+    if is_icon(text, &span.chars, width, height) {
         return None;
     }
     // The edge of the frame cuts this text, so what was read is not what it says.

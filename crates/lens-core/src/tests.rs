@@ -295,6 +295,31 @@ fn covers_the_hanja_of_a_column() {
 }
 
 #[test]
+fn covers_a_character_that_stands_alone_in_a_column() {
+    let mut frame = frame(120, 300);
+    // 日 and 目 are narrow as text, and wide as a picture of a button.
+    let line = stack(&mut frame, "目 次", 50, 30);
+    assert_eq!(patches(&frame, &line, &spans(&line.text)).len(), 2);
+
+    // The box of a character far from the next one can be tall, but it was read upright.
+    let mut line = write(&mut frame, "國", 50, 200);
+    (line.rect.y, line.rect.height) = (180, 60);
+    let [patch] = &patches(&frame, &line, &spans(&line.text))[..] else {
+        panic!("the character is bare")
+    };
+    let (rect, glyph) = (
+        patch.rect,
+        Rect {
+            x: 50,
+            y: 200,
+            width: SIZE - 1,
+            height: SIZE,
+        },
+    );
+    assert!(rect.holds(&glyph) && !patch.is_column, "{patch:?}");
+}
+
+#[test]
 fn leaves_what_the_edge_cuts_of_a_column() {
     let mut page = frame(120, 300);
     let line = stack(&mut page, "國文의大學", 50, 30);
