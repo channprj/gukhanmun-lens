@@ -1,7 +1,7 @@
 //! Tells a change of colors, as on a page that dims, from a change of what is on the screen.
 
 use crate::patch::{INK, distance, rgb};
-use crate::{Frame, Patch, Rect};
+use crate::{Frame, Patch, Rect, Shift};
 
 /// Small, so that what moves shares few tiles with the text next to it, and a tile seldom has more than two colors.
 pub const TILE: u32 = 16;
@@ -23,18 +23,17 @@ pub fn tiles(rect: Rect) -> impl Iterator<Item = Rect> {
     })
 }
 
-/// Whether `rect` of `new` shows what was `shift` above it in `old`, but for the colors.
-pub fn is_tinted(rect: Rect, old: &Frame, new: &Frame, shift: i32) -> bool {
+/// Whether `rect` of `new` shows what went there by `shift` from `old`, but for the colors.
+pub fn is_tinted(rect: Rect, old: &Frame, new: &Frame, shift: Shift) -> bool {
     tiles(rect).all(|tile| looks_same(tile, old, new, shift))
 }
 
-/// Whether `tile` shows in `new` what was `shift` above it in `old`, once one change of each channel is taken out:
+/// Whether `tile` shows in `new` what went there by `shift` from `old`, once one change of each channel is taken out:
 /// brighter or darker, and more or less contrast. Anything laid over the screen evenly does that, and so does another
 /// color behind the text. The tile is at most as large as its name says.
-pub fn looks_same(tile: Rect, old: &Frame, new: &Frame, shift: i32) -> bool {
-    let before = Rect {
-        y: tile.y.wrapping_add_signed(-shift),
-        ..tile
+pub fn looks_same(tile: Rect, old: &Frame, new: &Frame, shift: Shift) -> bool {
+    let Some(before) = tile.moved(-shift) else {
+        return false;
     };
     let mut pixels = [[[0; 4]; COUNT]; 2];
     let add = |pixels: &mut [[[u8; 4]; COUNT]; 2], from: usize, rows: &[u32]| {

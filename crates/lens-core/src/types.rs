@@ -1,7 +1,32 @@
 use std::borrow::Cow;
-use std::ops::Range;
+use std::ops::{AddAssign, Neg, Range};
 
 use serde::Serialize;
+
+/// How far something went to the right and down, in pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shift {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl Neg for Shift {
+    type Output = Shift;
+
+    fn neg(self) -> Shift {
+        Shift {
+            x: -self.x,
+            y: -self.y,
+        }
+    }
+}
+
+impl AddAssign for Shift {
+    fn add_assign(&mut self, other: Shift) {
+        self.x += other.x;
+        self.y += other.y;
+    }
+}
 
 /// A box in pixels from the top left of the display, so that it stays right when the lens moves. What finds the lines has
 /// the frame at one pixel per point, and counts from the top left of that.
@@ -25,6 +50,11 @@ impl Rect {
     /// Whether a line in here runs from the top down.
     pub fn is_column(&self) -> bool {
         self.height * 2 > self.width * 3
+    }
+
+    /// How long the line in here is.
+    pub fn length(&self) -> u32 {
+        self.width.max(self.height)
     }
 
     /// Whether all of `other` is in here.
@@ -54,10 +84,36 @@ impl Rect {
         })
     }
 
-    /// The box `distance` lower, or nothing when its top would be above that of the display.
-    pub fn down(self, distance: i32) -> Option<Rect> {
-        let y = self.y.checked_add_signed(distance)?;
-        Some(Rect { y, ..self })
+    /// The box after it went by `shift`, or nothing when that is not all on the display.
+    pub fn moved(self, shift: Shift) -> Option<Rect> {
+        let x = self.x.checked_add_signed(shift.x)?;
+        let y = self.y.checked_add_signed(shift.y)?;
+        Some(Rect { x, y, ..self })
+    }
+
+    /// The part that is in `all` after the box went by `shift`, where it was before that.
+    pub fn staying(self, shift: Shift, all: &Rect) -> Option<Rect> {
+        self.staying_across(shift, all)?.staying_down(shift, all)
+    }
+
+    /// As `staying`, but it can be above and below `all`.
+    pub fn staying_across(self, shift: Shift, all: &Rect) -> Option<Rect> {
+        let columns = staying(self.x..self.right(), shift.x, all.x..all.right())?;
+        Some(Rect {
+            x: columns.start,
+            width: columns.end - columns.start,
+            ..self
+        })
+    }
+
+    /// As `staying`, but it can be beside `all`.
+    pub fn staying_down(self, shift: Shift, all: &Rect) -> Option<Rect> {
+        let rows = staying(self.y..self.bottom(), shift.y, all.y..all.bottom())?;
+        Some(Rect {
+            y: rows.start,
+            height: rows.end - rows.start,
+            ..self
+        })
     }
 
     /// Takes a box that counts from the top left of `frame` to its place on the display.
@@ -86,6 +142,13 @@ impl Rect {
             height: self.height * scale,
         }
     }
+}
+
+/// The part of `range` that is in `all` after it went by `shift`.
+fn staying(range: Range<u32>, shift: i32, all: Range<u32>) -> Option<Range<u32>> {
+    let before = |edge: u32| edge.saturating_add_signed(shift.saturating_neg());
+    let part = range.start.max(before(all.start))..range.end.min(before(all.end));
+    (!part.is_empty()).then_some(part)
 }
 
 /// A part of the display in memory that belongs to someone else.
@@ -248,6 +311,13 @@ pub struct Reading {
 }
 
 impl Reading {
+    /// Whether the line runs from the top down. The edge of the frame can leave a part that is as tall as it is wide.
+    pub fn is_column(&self) -> bool {
+        self.patches
+            .first()
+            .map_or(self.rect.is_column(), |patch| patch.is_column)
+    }
+
     /// Whether the line is still being read.
     pub fn is_open(&self) -> bool {
         !self.is_whole && self.patches.is_empty()

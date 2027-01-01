@@ -2,15 +2,16 @@
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 
 use crate::patch::{INK, ink, is_cut};
 use crate::sight::Sight;
 use crate::tint::recolor;
-use crate::{Frame, Patch, Reading, Rect};
+use crate::{Frame, Patch, Reading, Rect, Shift};
 
-/// The readings whose text is still on the screen, at the height where they are now and in the colors of now. Lines that
-/// could be in more than one place, or that also changed their colors, went `distance` down. `is_tinted` says whether a
-/// place of the new frame shows what was `shift` above it in the old one but for the colors.
+/// The readings whose text is still on the screen, at the place where they are now and in the colors of now. Lines that
+/// could be in more than one place, or that also changed their colors, went by `scrolled`. `is_tinted` says whether a place
+/// of the new frame shows what went there by some shift from the old one but for the colors.
 ///
 /// A side of the old frame can have cut a line of which there is more now. Its words stay, and its place is added to
 /// `longer`, because it has to be read again.
@@ -18,39 +19,41 @@ pub fn follow(
     known: Vec<Reading>,
     old: Sight,
     new: Sight,
-    distance: i32,
-    is_tinted: impl Fn(Rect, i32) -> bool,
+    scrolled: Shift,
+    is_tinted: impl Fn(Rect, Shift) -> bool,
     longer: &mut Vec<Rect>,
 ) -> Vec<Reading> {
     let (was, all) = (old.frame.rect(), new.frame.rect());
-    let across = Rect {
-        y: 0,
-        height: u32::MAX,
-        ..all
-    };
-    let fits = |rect: Rect, shift: i32| rect.down(shift).filter(|now| all.holds(now));
-    let mut last = distance;
+    let fits = |rect: Rect, shift: Shift| rect.moved(shift).filter(|now| all.holds(now));
+    let mut last = scrolled;
     let follow = |reading: Reading| {
-        // Where a side of the new frame cuts a line, what was read still holds for the rest. Its top and bottom can cut
-        // the words themselves.
-        let place = reading.rect.common(&across)?;
+        let is_column = reading.is_column();
+        // Where the new frame cuts an end off a line, what was read still holds for the rest. Where it cuts the line along
+        // its length, it cuts the words themselves.
+        let rest = |rect: Rect, shift: Shift| {
+            if is_column {
+                rect.staying_down(shift, &all)
+            } else {
+                rect.staying_across(shift, &all)
+            }
+        };
+        let is_open = reading.is_open();
         let mut patches = reading.patches;
-        let is_open = patches.is_empty() && !reading.is_whole;
-        patches.retain(|patch| across.holds(&patch.rect));
 
-        // How far down something went, and whether its colors changed.
+        // How far something went, and whether its colors changed.
         // Most lines move together. The rest stay, like a fixed header, or moved on their own.
         let near = |rect: Rect| {
-            let mut shifts = [last, 0].into_iter();
-            let shift = shifts.find(|&shift| fits(rect, shift).is_some() && old.is_at(rect, new, shift));
-            let is_tinted = |shift: &i32| fits(rect, *shift).is_some_and(|now| is_tinted(now, *shift));
-            let tinted = || Some(([distance, 0].into_iter().find(is_tinted)?, true));
+            let now = |shift: Shift| rest(rect, shift).and_then(|part| Some((part, fits(part, shift)?)));
+            let is_at = |shift: &Shift| now(*shift).is_some_and(|(part, _)| old.is_at(part, new, *shift));
+            let is_tinted = |shift: &Shift| now(*shift).is_some_and(|(_, now)| is_tinted(now, *shift));
+            let tinted = || Some(([scrolled, Shift::default()].into_iter().find(is_tinted)?, true));
+            let shift = [last, Shift::default()].into_iter().find(is_at);
             shift.map(|shift| (shift, false)).or_else(tinted)
         };
-        let anywhere = || Some((old.find(place, new)?, false));
-        let whole = near(place).or_else(anywhere);
+        let anywhere = || Some((old.find(rest(reading.rect, Shift::default())?, new)?, false));
+        let whole = near(reading.rect).or_else(anywhere);
 
-        let mut shift = whole.map_or(0, |(shift, _)| shift);
+        let mut shift = whole.map_or(Shift::default(), |(shift, _)| shift);
         let mut is_inside = true;
         patches.retain_mut(|patch| {
             let Some((distance, is_tinted)) = whole.or_else(|| near(patch.rect)) else {
@@ -58,6 +61,9 @@ pub fn follow(
             };
             shift = distance;
             let before = patch.rect;
+            if rest(before, shift) != Some(before) {
+                return false;
+            }
             // A patch is a little larger than its word, and the edge can cut it where the line goes.
             let Some(now) = fits(before, shift) else {
                 is_inside = false;
@@ -71,16 +77,34 @@ pub fn follow(
         });
 
         // The edge of the frame can cut a line that touches it, and now the rest of the line may be there.
-        let lower = |edge: u32| i64::from(edge) + i64::from(shift);
-        let is_higher = reading.rect.y == was.y && lower(was.y) > i64::from(all.y)
-            || reading.rect.bottom() + 1 >= was.bottom() && lower(was.bottom()) < i64::from(all.bottom());
-        let is_longer = reading.rect.x == was.x && was.x > all.x
-            || reading.rect.right() + 1 >= was.right() && was.right() < all.right();
-        if reading.is_whole && is_higher {
+        let is_more = |line: Range<u32>, was: Range<u32>, all: Range<u32>, shift: i32| {
+            let now = |edge: u32| i64::from(edge) + i64::from(shift);
+            line.start == was.start && now(was.start) > i64::from(all.start)
+                || line.end + 1 >= was.end && now(was.end) < i64::from(all.end)
+        };
+        let rect = reading.rect;
+        let is_wider = is_more(
+            rect.x..rect.right(),
+            was.x..was.right(),
+            all.x..all.right(),
+            shift.x,
+        );
+        let is_taller = is_more(
+            rect.y..rect.bottom(),
+            was.y..was.bottom(),
+            all.y..all.bottom(),
+            shift.y,
+        );
+        let (is_longer, is_thicker) = if is_column {
+            (is_taller, is_wider)
+        } else {
+            (is_wider, is_taller)
+        };
+        if reading.is_whole && is_thicker {
             return None;
         }
         let is_whole = reading.is_whole && whole.is_some();
-        let rect = fits(place, shift).filter(|_| is_inside)?;
+        let rect = fits(rest(rect, shift)?, shift).filter(|_| is_inside)?;
         if is_whole && is_longer {
             longer.push(rect);
         }
@@ -110,7 +134,7 @@ fn shift(mut patches: Vec<Patch>, x: i32, y: i32) -> Vec<Patch> {
 pub fn unread(mut found: Vec<Rect>, known: &[Reading]) -> Vec<Rect> {
     found.retain(|rect| {
         // The same line gets a slightly different box in every frame.
-        let slack = rect.height / 2;
+        let slack = rect.width.min(rect.height) / 2;
         !known.iter().filter(|reading| reading.is_whole).any(|reading| {
             let known = reading.rect;
             rect.x + slack >= known.x

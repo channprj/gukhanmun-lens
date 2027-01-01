@@ -114,15 +114,15 @@ fn reading(frame: &Frame, line: &Line) -> Reading {
 }
 
 /// What is left of `known` when `new` follows `old`.
-fn follow(known: Vec<Reading>, old: &Frame, new: &Frame, distance: i32) -> Vec<Reading> {
+fn follow(known: Vec<Reading>, old: &Frame, new: &Frame, down: i32) -> Vec<Reading> {
     let mut view = View::new();
     view.copy(new.picture()).unwrap();
-    let is_tinted = |rect: Rect, shift: i32| is_tinted(rect, old, new, shift);
+    let is_tinted = |rect: Rect, shift: Shift| is_tinted(rect, old, new, shift);
     track::follow(
         known,
         Sight::bare(old),
         view.sight(),
-        distance,
+        Shift { x: 0, y: down },
         is_tinted,
         &mut Vec::new(),
     )
@@ -632,6 +632,67 @@ fn reads_only_what_scrolls_in() {
         assert_eq!(is_in(&places, text(0, 200)), n == 0, "frame {n}");
         assert_eq!(is_in(&places, square), n == 0, "frame {n}");
     }
+}
+
+#[test]
+fn reads_only_what_comes_in_when_columns_go_sideways() {
+    let mut page = frame(1500, 300);
+    let hanja = ["國", "文", "歷", "史", "化", "大", "韓", "民"];
+    let columns: Vec<Line> = (0..36)
+        .map(|column| {
+            let text: String = (0..8)
+                .map(|at| hanja[(column * 3 + at * (column / 8 + 1)) % 8])
+                .collect();
+            stack(&mut page, &text, 20 + 40 * column as u32, 20)
+        })
+        .collect();
+    let sight = |x: u32| {
+        let part = page.part(Rect {
+            x,
+            y: 0,
+            width: 400,
+            height: 300,
+        });
+        Frame { x: 0, ..part }
+    };
+    // The columns that are all in sight, where they are by then.
+    let inside = |x: u32, frame: &Frame| -> Vec<Reading> {
+        let inside = columns
+            .iter()
+            .filter(|line| line.rect.x > x && line.rect.right() < x + 400);
+        let now = |line: &Line| {
+            let rect = Rect {
+                x: line.rect.x - x,
+                ..line.rect
+            };
+            reading(frame, &Line { rect, ..line.clone() })
+        };
+        inside.map(now).collect()
+    };
+    let mut screen = Screen::new(at(0));
+    let first = sight(1100);
+    screen.follow(first.picture(), at(0));
+    screen.take(at(0));
+    screen.add(inside(1100, &first), &first);
+    for n in 1..20 {
+        let x = 1100 - n * 13;
+        let frame = sight(x);
+        screen.follow(frame.picture(), at(n));
+        let known = screen.known();
+        let expected = inside(x, &frame);
+        assert!(
+            !known.is_empty() && known.iter().all(|known| expected.contains(known)),
+            "frame {n}"
+        );
+        let places = screen.take(at(n));
+        assert_eq!(places.is_empty(), n % 3 != 0, "frame {n}");
+        for place in places {
+            // What the edge now cuts on the other side says something else.
+            let is_at_edge = place.right() <= n * 13 + 16 || place.x >= 400 - SIZE - 16;
+            assert!(is_at_edge, "frame {n} at {place:?}");
+        }
+    }
+    assert_eq!(screen.known().len(), 4);
 }
 
 #[test]

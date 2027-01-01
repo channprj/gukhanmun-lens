@@ -12,4 +12,4 @@ mod types;
 pub use patch::{patches, pitch};
 pub use screen::Screen;
 pub use track::{Cache, add, unread};
-pub use types::{Frame, Line, Patch, Picture, Reading, Rect, Span};
+pub use types::{Frame, Line, Patch, Picture, Reading, Rect, Shift, Span};

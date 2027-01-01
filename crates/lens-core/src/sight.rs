@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::tint::TILE;
-use crate::{Frame, Picture, Rect};
+use crate::{Frame, Picture, Rect, Shift};
 
 const RUN: usize = TILE as usize;
 
@@ -104,12 +104,14 @@ impl<'a> Sight<'a> {
         prints[0] & 1 == 1 && prints.iter().all(|print| *print == prints[0])
     }
 
-    /// Whether `new` shows at `shift` below `rect` what this shows in `rect`, which both hold.
-    pub fn is_at(&self, rect: Rect, new: Sight, shift: i32) -> bool {
-        let Some(now) = rect.down(shift) else {
+    /// Whether `new` shows what this shows in `rect` where that went by `shift`. Both hold it.
+    pub fn is_at(&self, rect: Rect, new: Sight, shift: Shift) -> bool {
+        let Some(now) = rect.moved(shift) else {
             return false;
         };
-        if rect.width == TILE && rect.x.is_multiple_of(TILE) && !self.prints.is_empty() {
+        // What went sideways has other pixels in its runs.
+        let has_prints = !self.prints.is_empty() && shift.x == 0;
+        if rect.width == TILE && rect.x.is_multiple_of(TILE) && has_prints {
             return self.prints(rect.x, rect) == new.prints(rect.x, now);
         }
         // Only runs that are all in `rect`, and that no frame cuts where the other does not, tell something about it.
@@ -121,7 +123,7 @@ impl<'a> Sight<'a> {
         if rect.right() == old_all.right() && rect.right() == new_all.right() {
             right = rect.right();
         }
-        if self.prints.is_empty() || left >= right {
+        if !has_prints || left >= right {
             (left, right) = (rect.x, rect.x);
         }
         let mut runs = (left / TILE..right.div_ceil(TILE)).map(|column| (column * TILE).max(left));
@@ -134,26 +136,63 @@ impl<'a> Sight<'a> {
                     // Rows at the edge are blank on most lines. The middle one tells two lines apart at once.
                     let middle = rect.height / 2;
                     (middle..rect.height).chain(0..middle).all(|row| {
-                        let [old, new] = [(self, rect), (&new, now)]
-                            .map(|(sight, rect)| sight.frame.row(columns.clone(), rect.y + row));
+                        let [old, new] = [(self, rect), (&new, now)].map(|(sight, place)| {
+                            let [start, end] = [columns.start, columns.end].map(|x| x - rect.x + place.x);
+                            sight.frame.row(start..end, place.y + row)
+                        });
                         old == new
                     })
                 })
     }
 
-    /// How far what `rect` holds went up or down to where it is in `new`. The nearest place counts.
-    pub fn find(&self, rect: Rect, new: Sight) -> Option<i32> {
+    /// Where what `rect` holds went in `new`. The nearest place counts. A page that scrolls goes up and down or sideways, not
+    /// both.
+    pub fn find(&self, rect: Rect, new: Sight) -> Option<Shift> {
+        self.find_down(rect, new).or_else(|| self.find_across(rect, new))
+    }
+
+    fn find_down(&self, rect: Rect, new: Sight) -> Option<Shift> {
         let all = new.frame.rect();
+        if rect.x < all.x || rect.right() > all.right() {
+            return None;
+        }
         let least = all.y as i32 - rect.y as i32;
         let most = all.bottom() as i32 - rect.bottom() as i32;
         let shifts = (1..=most.max(-least)).flat_map(|distance| [-distance, distance]);
-        let mut shifts = shifts.filter(|shift| (least..=most).contains(shift));
+        let shifts = shifts.filter(|shift| (least..=most).contains(shift));
+        let mut shifts = shifts.map(|y| Shift { x: 0, y });
         let Some((x, y, print)) = self.mark(rect) else {
             return shifts.find(|&shift| self.is_at(rect, new, shift));
         };
         let prints = new.prints(x, all);
         let top = y as i32 - all.y as i32;
-        shifts.find(|&shift| prints[(top + shift) as usize] == print && self.is_at(rect, new, shift))
+        shifts.find(|&shift| prints[(top + shift.y) as usize] == print && self.is_at(rect, new, shift))
+    }
+
+    fn find_across(&self, rect: Rect, new: Sight) -> Option<Shift> {
+        let all = new.frame.rect();
+        // A few pixels that begin with a change are in few places of a row.
+        let middle = rect.y + rect.height / 2;
+        let (x, y, mark) = (middle..rect.bottom()).chain(rect.y..middle).find_map(|y| {
+            let row = self.frame.row(rect.x..rect.right(), y);
+            let at = row.windows(RUN).position(|run| run[0] != run[1])?;
+            Some((rect.x + at as u32, y, &row[at..at + RUN]))
+        })?;
+        let row = (all.y..all.bottom())
+            .contains(&y)
+            .then(|| new.frame.row(all.x..all.right(), y))?;
+        let places = (all.x..).zip(row.windows(RUN)).filter(|(_, run)| *run == mark);
+        let mut shifts: Vec<Shift> = places
+            .map(|(place, _)| Shift {
+                x: place as i32 - x as i32,
+                y: 0,
+            })
+            .collect();
+        shifts.sort_by_key(|shift| shift.x.abs());
+        shifts.into_iter().find(|&shift| {
+            let now = rect.moved(shift);
+            shift.x != 0 && now.is_some_and(|now| all.holds(&now)) && self.is_at(rect, new, shift)
+        })
     }
 
     /// A run in `rect` that few other rows have, where it is, and its print.
