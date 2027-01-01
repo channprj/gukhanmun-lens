@@ -182,29 +182,28 @@ fn gap(frame: &Frame, line: &Line, text: &[char], pitch: f32, chars: &Range<usiz
     };
     let center = line.centers[center];
     let neighbor = neighbor.filter(|&at| text.get(at).is_some_and(|c| !c.is_whitespace()));
-    let half = pitch / 2.0;
-    // The centers are a few pixels off, so the blank column can be a bit further in or out.
-    let near = |guess: f32| guess - half / 2.0..guess + half / 2.0;
+    let reach = pitch / 4.0;
+    // The centers are a few pixels off. Too far to the left is better than too close, because many hanja begin with a small
+    // stroke, and a blank column follows it. Few do on the right, where there can be a comma or a bracket that was not read.
     let (guess, range) = match neighbor.map(|at| line.centers[at]) {
-        // Beyond the center of a narrow mark such as “ is its other side, but only the center of a slash is sure enough to
-        // rule that out. Others can lie inside the word.
+        // Only the center of a slash is sure enough to rule out what lies beyond it. Others can lie inside the word.
+        Some(slash) if side < 0 && text[chars.start - 1] == '/' => {
+            let guess = (center - pitch * 0.45).max(slash);
+            (guess, slash.max(guess - reach)..guess + reach)
+        }
         Some(neighbor) if side < 0 => {
-            let guess = center - pitch * 0.45;
-            let is_slash = text[chars.start - 1] == '/';
-            let start = if is_slash {
-                neighbor
-            } else {
-                neighbor.min(center - pitch * 0.6)
-            };
-            (guess.max(start), start.max(near(guess).start)..near(guess).end)
+            let guess = center - pitch * 0.55;
+            (
+                guess,
+                neighbor.min(center - pitch * 0.6).max(guess - reach)..guess + reach,
+            )
         }
-        // Not in the middle when that is further away, because there can be a mark between the two that was not read.
         Some(neighbor) => {
-            let guess = ((center + neighbor) / 2.0).min(center + half);
-            (guess, near(guess))
+            let guess = ((center + neighbor) / 2.0).min(center + pitch / 2.0);
+            (guess, guess - reach..guess + reach)
         }
-        None if side < 0 => (center - half, center - pitch..center - half / 2.0),
-        None => (center + half, center + half / 2.0..center + pitch),
+        None if side < 0 => (center - pitch * 0.65, center - pitch..center - reach),
+        None => (center + pitch / 2.0, center + reach..center + pitch),
     };
     (range.start as u32..=range.end as u32)
         .map(|x| x.clamp(rect.x, rect.right() - 1))
