@@ -20,6 +20,7 @@ const PAGE = `<!doctype html><html lang="ko"><meta charset="utf-8"><title>test</
 <p lang="zh">中華人民共和國</p>
 <p><ruby>漢字<rt>한자</rt></ruby></p>
 <textarea>漢字</textarea>
+<select><option>漢字</option></select>
 </body></html>`;
 
 let browser, profile, server, url, send, page, extension;
@@ -74,8 +75,8 @@ test("turns hanja into hangul and back", async () => {
 test("leaves Japanese, Chinese, ruby, and form text alone", async () => {
   await page.press();
   await page.until("document.querySelector('h1').textContent === '대한민국헌법'");
-  const rest = "[...document.querySelectorAll('p:nth-of-type(n+2), textarea')].map((e) => e.textContent)";
-  assert.deepEqual(await page.run(rest), ["日本語の文章", "東京へ行く", "中華人民共和國", "漢字한자", "漢字"]);
+  const rest = "[...document.querySelectorAll('p:nth-of-type(n+2), textarea, option')].map((e) => e.textContent)";
+  assert.deepEqual(await page.run(rest), ["日本語の文章", "東京へ行く", "中華人民共和國", "漢字한자", "漢字", "漢字"]);
   await page.press();
 });
 

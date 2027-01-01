@@ -4,7 +4,8 @@ globalThis.gukhanmunLens ??= (() => {
   const HANJA = /\p{Script=Han}/u;
   const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
   const HANGUL = /\p{Script=Hangul}/u;
-  const SKIP = "script, style, noscript, textarea, ruby, [contenteditable], [translate=no], .notranslate";
+  // A form submits the text of an option that has no value attribute.
+  const SKIP = "script, style, noscript, textarea, option, ruby, [contenteditable], [translate=no], .notranslate";
   const BLOCK = "p, li, dt, dd, td, th, h1, h2, h3, h4, h5, h6, blockquote, figcaption, section, article, div, body";
 
   const STEP = 20; // text nodes
