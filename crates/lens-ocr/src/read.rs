@@ -30,13 +30,13 @@ impl Reader {
             let seen = self.read_row(&turned, all, charset)?;
             // A single one is a narrow character such as 1, which looks like 一 on its side.
             if seen.len() > 1 {
-                let marks = Marks::new(&turned, all, true);
+                let marks = Marks::of_column(&turned, &seen);
                 let seen = self.read_upright(&turned, &marks, seen, charset)?;
                 return Ok(line(rect, marks.space(seen), rect.y as f32));
             }
         }
         let mut seen = self.read_row(frame, rect, charset)?;
-        let marks = Marks::new(frame, rect, false);
+        let marks = Marks::new(frame, rect);
         marks.find_ones(&mut seen);
         Ok(line(rect, marks.space(seen), 0.0))
     }
@@ -84,14 +84,15 @@ fn line(rect: Rect, seen: Vec<Seen>, offset: f32) -> Line {
 /// Cuts a long line at the widest gap in the second half of each piece. True means the gap is as wide as a space.
 fn pieces(frame: &Frame, line: Rect) -> Vec<(Rect, bool)> {
     let limit = MAX_WIDTH as u32 * line.height / HEIGHT as u32;
-    let contrast = |x: u32| {
-        let green = (line.y..line.bottom()).map(|y| frame.pixel(x, y)[1]);
-        green.clone().max().unwrap_or(0) - green.min().unwrap_or(0)
-    };
     let mut pieces = Vec::new();
     let (mut x, end) = (line.x, line.x + line.width);
     while end - x > limit {
-        let columns: Vec<u8> = (x + limit / 2..x + limit).map(contrast).collect();
+        let half = Rect {
+            x: x + limit / 2,
+            width: limit - limit / 2,
+            ..line
+        };
+        let columns = Marks::new(frame, half).contrast;
         let blank = columns.iter().min().unwrap_or(&0).saturating_add(16);
         let (mut start, mut gap) = (0, 0..0);
         for run in columns.chunk_by(|a, b| (*a <= blank) == (*b <= blank)) {

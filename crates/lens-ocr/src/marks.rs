@@ -11,10 +11,12 @@ const INK: u8 = 24;
 
 pub struct Marks {
     rect: Rect,
-    /// How much the pixels of each column differ.
-    contrast: Vec<u8>,
+    /// How much the pixels of each column differ, in the color where they do most.
+    pub contrast: Vec<u8>,
     /// How wide a full character is, when the line is a column that lies on its side.
     pub size: f32,
+    /// How far it is from one such character to the next.
+    pub step: f32,
     is_column: bool,
 }
 
@@ -32,24 +34,44 @@ pub fn is_bar(c: char) -> bool {
     "一二三〇○1Il|0Oo-=".contains(c)
 }
 
+/// The difference in the color that differs most.
+fn contrast(a: [u8; 4], b: [u8; 4]) -> u8 {
+    (0..3).map(|at| a[at].abs_diff(b[at])).max().unwrap_or(0)
+}
+
 impl Marks {
-    pub fn new(frame: &Frame, rect: Rect, is_column: bool) -> Marks {
-        let (mut low, mut high) = (vec![u8::MAX; rect.width as usize], vec![0; rect.width as usize]);
+    pub fn new(frame: &Frame, rect: Rect) -> Marks {
+        let width = rect.width as usize;
+        let (mut low, mut high) = (vec![[u8::MAX; 4]; width], vec![[0; 4]; width]);
         for y in rect.y..rect.bottom() {
             let row = frame.row(rect.x..rect.right(), y);
             for ((pixel, low), high) in row.iter().zip(&mut low).zip(&mut high) {
-                (*low, *high) = ((*low).min(pixel[1]), (*high).max(pixel[1]));
+                for ((value, low), high) in pixel.iter().zip(low).zip(high) {
+                    (*low, *high) = ((*low).min(*value), (*high).max(*value));
+                }
             }
         }
-        let mut marks = Marks {
+        Marks {
             rect,
-            contrast: high.iter().zip(&low).map(|(high, low)| high - low).collect(),
+            contrast: high.into_iter().zip(low).map(|(a, b)| contrast(a, b)).collect(),
             size: 0.0,
-            is_column,
-        };
-        if is_column {
-            marks.size = marks.measure(frame);
+            step: 0.0,
+            is_column: false,
         }
+    }
+
+    /// Those of a column that lies on its side, where the model sees `seen`.
+    pub fn of_column(turned: &Frame, seen: &[Seen]) -> Marks {
+        let mut marks = Marks::new(turned, turned.rect());
+        marks.is_column = true;
+        marks.size = marks.measure(turned);
+        // The model does not see well where bars are.
+        let is_known = |seen: &Seen| is_full(seen.char) && !is_bar(seen.char);
+        let pairs = seen.array_windows().filter(|[a, b]| is_known(a) && is_known(b));
+        let mut steps: Vec<f32> = pairs.map(|[a, b]| b.center - a.center).collect();
+        steps.sort_by(f32::total_cmp);
+        let step = steps.get(steps.len() / 2).unwrap_or(&marks.size);
+        marks.step = step.clamp(marks.size, marks.size * 2.0);
         marks
     }
 
@@ -63,9 +85,9 @@ impl Marks {
         let inks = starts.zip(gaps.iter().map(|gap| gap.start).chain([end]));
         let height = |(start, end): (u32, u32)| {
             let is_ink = |y: &u32| {
-                let paper = frame.pixel(start.max(x + 1) - 1, *y)[1];
+                let paper = frame.pixel(start.max(x + 1) - 1, *y);
                 let row = frame.row(start..end, *y);
-                row.iter().any(|pixel| pixel[1].abs_diff(paper) > INK)
+                row.iter().any(|pixel| contrast(*pixel, paper) > INK)
             };
             let mut rows = y..self.rect.bottom();
             let first = rows.find(is_ink)?;
@@ -133,7 +155,7 @@ impl Marks {
         let mut ways = vec![(0.0f32, 0)];
         for to in 1..cuts.len() {
             let way = |from: usize| {
-                let off = (cuts[to] - cuts[from]) as f32 / self.size - 1.0;
+                let off = (cuts[to] - cuts[from]) as f32 / self.step - 1.0;
                 (ways[from].0 + off * off, from)
             };
             ways.extend((0..to).map(way).min_by(|a, b| a.0.total_cmp(&b.0)));
@@ -178,12 +200,19 @@ impl Marks {
         let pitch = self.pitch(&seen);
         // How far apart the two stand, in characters.
         let room = |left: Seen, right: Seen| {
-            if self.is_column && (is_bar(left.char) || is_bar(right.char)) {
-                // 一 has as much room above and below it in a column as there is in a space.
-                return (right.center - left.center) / self.size - 0.93;
-            }
             let gaps = self.gaps(left.center as u32..right.center as u32 + 1);
-            gaps.iter().map(|gap| gap.len()).max().unwrap_or(0) as f32 / pitch
+            let gap = gaps.iter().map(|gap| gap.len()).max().unwrap_or(0) as f32 / pitch;
+            if !self.is_column {
+                return gap;
+            }
+            // All characters of a column take as much of it, whatever they fill: 一 has as much room above and below it as
+            // there is in a space. Where others are is known to a tenth of one.
+            let more = (right.center - left.center) / self.step - 0.93;
+            if is_bar(left.char) || is_bar(right.char) {
+                more
+            } else {
+                gap.min(more + 0.1)
+            }
         };
         let mut all: Vec<Seen> = Vec::new();
         // Where a space can be, and the room there.
@@ -265,6 +294,7 @@ mod tests {
             },
             contrast: (0..width).map(|x| if inside(x) { 200 } else { 0 }).collect(),
             size: 16.0,
+            step: 16.0,
             is_column: false,
         }
     }
@@ -285,6 +315,20 @@ mod tests {
     }
 
     #[test]
+    fn sees_ink_of_any_color() {
+        // Dark red on a dark page differs by 26 in green.
+        let (paper, ink) = ([0x1a, 0x1a, 0x1a, 255], [0, 0, 0xcc, 255]);
+        let frame = Frame {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 2,
+            bgra: [paper, ink, paper, paper].concat(),
+        };
+        assert_eq!(Marks::new(&frame, frame.rect()).contrast, [0, 0xcc - 0x1a]);
+    }
+
+    #[test]
     fn puts_spaces_where_there_is_room() {
         // 大統領의 國會, with 16 pixels for each character and 5 for the space.
         let ink = [1..15, 17..31, 33..47, 49..63, 70..84, 86..100];
@@ -294,6 +338,14 @@ mod tests {
             text(marks.space(seen("大統 領의國會", &centers))),
             "大統領의 國會"
         );
+    }
+
+    #[test]
+    fn puts_no_space_around_a_short_character_of_a_column() {
+        // 國日 國, where 日 fills half of its place.
+        let mut marks = marks(70, &[1..15, 20..28, 39..53]);
+        marks.is_column = true;
+        assert_eq!(text(marks.space(seen("國日國", &[8, 24, 46]))), "國日 國");
     }
 
     #[test]
@@ -329,5 +381,10 @@ mod tests {
         let cells = marks.cells(0..48);
         assert_eq!(cells.len(), 3, "{cells:?}");
         assert!(cells[1].end.abs_diff(32) < 2, "{cells:?}");
+        // 二二三 with room between them.
+        let mut marks = self::marks(66, &[5..7, 15..17, 27..29, 37..39, 48..50, 53..55, 58..60]);
+        marks.step = 22.0;
+        let cells = marks.cells(0..66);
+        assert_eq!(cells.len(), 3, "{cells:?}");
     }
 }

@@ -104,8 +104,8 @@ fn find(turned: &Frame, marks: &Marks, seen: &[Seen], chars: Range<usize>) -> Ve
         // Hanja are as tall as they are wide, so they tell where they end. Hangul can be less tall, and bars tell nothing.
         let is_known = |seen: Seen| is_hanja(seen.char) && !is_bar(seen.char);
         let guess = match [left, right].map(is_known) {
-            [true, false] => left.center + marks.size / 2.0,
-            [false, true] => right.center - marks.size / 2.0,
+            [true, false] => left.center + marks.step / 2.0,
+            [false, true] => right.center - marks.step / 2.0,
             _ => (left.center + right.center) / 2.0,
         };
         marks.cut(left.center, right.center, guess)
