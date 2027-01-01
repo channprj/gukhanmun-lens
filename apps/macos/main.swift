@@ -37,6 +37,8 @@ extension NSScreen {
     /// The lens of a display that went away. It comes back with the display.
     private var away: Lens?
     private var engine: Task<Engine?, Never>?
+    /// Since when all reads found no hanja in the lens.
+    private var emptySince: ContinuousClock.Instant?
 
     private lazy var shortcuts = Shortcuts { [weak self] action in
         switch action {
@@ -160,6 +162,7 @@ extension NSScreen {
         lens?.capture = nil
         lens?.window.show(Shot())
         lens?.window.status = .reading
+        emptySince = nil
         return number
     }
 
@@ -208,14 +211,16 @@ extension NSScreen {
     }
 
     /// A read of the capture `number` ended. It succeeds too when there was nothing to read. Unless it was the `isLast`, there
-    /// may still be hanja in the lens that nobody has read.
+    /// may still be hanja in the lens that nobody has read, but not for long. Over a video no read is the last one.
     func read(_ number: Int, succeeded: Bool, isLast: Bool) {
         guard number == wanted.withLock({ $0 }), let window = lens?.window else { return }
+        let since = emptySince ?? .now
+        emptySince = succeeded && window.isEmpty ? since : nil
         if !succeeded {
             window.status = .failed
         } else if !window.isEmpty {
             window.status = .shown
-        } else if isLast {
+        } else if isLast || .now - since > .seconds(1) {
             window.status = .empty
         }
     }
