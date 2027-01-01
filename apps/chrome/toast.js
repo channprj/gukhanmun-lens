@@ -231,7 +231,11 @@ if (!document.querySelector("gukhanmun-lens-toast:not([inert])")) {
     toast.style.setProperty("--x", `${event.clientX - box.x}px`);
     toast.style.setProperty("--y", `${event.clientY - box.y}px`);
   });
-  original.addEventListener("click", () => chrome.runtime.sendMessage("toggle"));
+  original.addEventListener("click", () => {
+    leave();
+    // The settings page shows the toast as a sample and has no text to restore.
+    if (location.protocol !== "chrome-extension:") chrome.runtime.sendMessage("toggle");
+  });
   host.addEventListener("leave", leave);
 
   const shadow = host.attachShadow({ mode: "open" });

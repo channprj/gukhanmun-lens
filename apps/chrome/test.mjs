@@ -253,6 +253,45 @@ test("shows no toast when the setting is off or nothing changed", async () => {
   assert.equal(await page.run(`!!${TOAST}`), false);
 });
 
+test("edits the sites and the switches on the settings page", async () => {
+  const settings = await open(`chrome-extension://${extension}/options.html`);
+  await settings.until("document.body.classList.contains('ready')");
+  const add = (text) => settings.run(`domain.value = ${JSON.stringify(text)}; document.forms[0].requestSubmit()`);
+  const rows = "[...document.querySelectorAll('li')].map((row) => row.textContent).join()";
+
+  await add(" https://Example.com:8080/path?q ");
+  await remembers({ "example.com": true });
+  await add("*.korea.test");
+  await remembers({ "example.com": true, "korea.test": true });
+  await settings.until(`${rows} === "example.com,korea.test" && message.textContent.endsWith(": korea.test")`);
+  for (const wrong of ["", "naver", "a b.com", "a..com", "file:///etc/hosts", "*.*.com"]) {
+    await add(wrong);
+    await settings.until("domain.ariaInvalid === 'true' && message.textContent.includes('example.com처럼')");
+  }
+  await remembers({ "example.com": true, "korea.test": true });
+
+  const typed = await open(url.replace("127.0.0.1", "korea.test"));
+  await typed.on();
+  await typed.press();
+  await remembers({ "example.com": true });
+  await settings.until(`${rows} === "example.com"`);
+  await typed.close();
+
+  await settings.run("document.querySelector('li input').click()");
+  await remembers({ "example.com": false });
+  await settings.run("document.querySelector('.remove').click()");
+  await remembers({});
+  await settings.until(`${rows} === "" && document.activeElement === domain`);
+
+  const stored = "chrome.storage.local.get().then(({ remember, toast }) => `${remember} ${toast}`)";
+  await settings.run("remember.click(), toast.click()");
+  await settings.until(`${stored}.then((stored) => stored === "false false")`);
+  assert.equal(await settings.run(`!!${TOAST}`), false);
+  await settings.run("toast.click()");
+  await settings.until(TOAST);
+  await settings.close();
+});
+
 test("cannot reach the network", async () => {
   const { run } = await worker();
   assert.equal(await run(`fetch("${url}").then(() => "reached", () => "blocked")`), "blocked");
@@ -310,14 +349,16 @@ async function set(settings) {
   if (settings.sites) await remembers(settings.sites);
 }
 
-/** Waits until the worker has stored the sites and registered each one: as a pattern to turn on, or as an exception. */
+/** Waits until the worker has stored the sites and registered them: as patterns to turn on, or as exceptions to those. */
 async function remembers(expected) {
   const { run } = await worker();
+  const hosts = Object.keys(expected);
+  const used = hosts.filter((host) => expected[host] || hosts.some((on) => expected[on] && host.endsWith(`.${on}`)));
   await eventually(async () => {
     const { sites } = await run("chrome.storage.local.get({ sites: {} })");
     const scripts = await run("chrome.scripting.getRegisteredContentScripts()");
     const patterns = scripts.flatMap(({ matches, excludeMatches = [] }) => [...matches, ...excludeMatches]);
-    return isDeepStrictEqual(sites, expected) && patterns.length === Object.keys(expected).length;
+    return isDeepStrictEqual(sites, expected) && patterns.length === used.length;
   }, `the sites are ${JSON.stringify(expected)}`);
 }
 

@@ -7,10 +7,11 @@
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": ["*://*/*"],
   "background": { "service_worker": "background.js", "type": "module" },
+  "options_page": "options.html",
   "action": { "default_title": "한자를 한글로 바꾸기" },
   "icons": { "128": "icon.png" },
   "commands": { "_execute_action": { "suggested_key": { "default": "Alt+Shift+H" } } },
   "content_security_policy": {
-    "extension_pages": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'"
+    "extension_pages": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self'; img-src 'self' data:"
   }
 }
