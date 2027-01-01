@@ -1,6 +1,8 @@
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
+use crate::sight::{Sight, View};
+use crate::tint::is_tinted;
 use crate::*;
 
 const PAPER: [u8; 4] = [248, 250, 252, 255];
@@ -9,10 +11,19 @@ const SIZE: u32 = 20;
 
 fn frame(width: u32, height: u32) -> Frame {
     Frame {
+        x: 0,
+        y: 0,
         width,
         height,
         bgra: PAPER.repeat((width * height) as usize),
     }
+}
+
+/// What a lens that stands still shows of `page`, scrolled `y` pixels.
+fn sight(page: &Frame, y: u32, height: u32) -> Frame {
+    let (x, width) = (0, page.width);
+    let part = page.part(Rect { x, y, width, height });
+    Frame { y: 0, ..part }
 }
 
 fn set(frame: &mut Frame, x: u32, y: u32, pixel: [u8; 4]) {
@@ -78,6 +89,21 @@ fn reading(frame: &Frame, line: &Line) -> Reading {
         patches: patches(frame, line, &spans(&line.text)),
         is_whole: true,
     }
+}
+
+/// What is left of `known` when `new` follows `old`.
+fn follow(known: Vec<Reading>, old: &Frame, new: &Frame, distance: i32) -> Vec<Reading> {
+    let mut view = View::new();
+    view.copy(new.picture()).unwrap();
+    let is_tinted = |rect: Rect, shift: i32| is_tinted(rect, old, new, shift);
+    track::follow(
+        known,
+        Sight::bare(old),
+        view.sight(),
+        distance,
+        is_tinted,
+        &mut Vec::new(),
+    )
 }
 
 /// A screen of `lines`, 40 pixels apart from `top`, and what reading it gives.
@@ -415,6 +441,8 @@ fn leaves_text_that_the_edge_cuts() {
     let cut = |from: u32| {
         let rows = from..whole.height;
         let frame = Frame {
+            x: 0,
+            y: 0,
             width: whole.width,
             height: rows.len() as u32,
             bgra: rows.flat_map(|y| whole.row(0..whole.width, y).concat()).collect(),
@@ -471,7 +499,7 @@ fn reads_what_keeps_moving_once_it_rests() {
     for top in (0..still.height - 24).step_by(5) {
         let mut frame = still.clone();
         let mut screen = Screen::new(at(0));
-        screen.follow(frame.clone(), at(0));
+        screen.follow(frame.picture(), at(0));
         let places = screen.take(at(0));
         assert!(lines.iter().all(|line| is_in(&places, line.rect)));
         assert_eq!(screen.next(), None);
@@ -479,7 +507,7 @@ fn reads_what_keeps_moving_once_it_rests() {
         let square = spin(&mut frame, 360, top, 0);
         for n in 1..90 {
             spin(&mut frame, square.x, square.y, n);
-            screen.follow(frame.clone(), at(n));
+            screen.follow(frame.picture(), at(n));
             assert!(screen.take(at(n)).is_empty(), "frame {n}, {top} down");
         }
         let rested = screen.next().unwrap();
@@ -497,7 +525,7 @@ fn reads_a_change_at_once_while_something_else_moves() {
     for n in 0..90 {
         let (mut frame, lines) = self::screen(&texts[n as usize / 30 % 2], 60);
         let square = spin(&mut frame, 360, 90, n);
-        screen.follow(frame, at(n));
+        screen.follow(frame.picture(), at(n));
         let places = screen.take(at(n));
         assert_eq!(is_in(&places, lines[1].rect), n % 30 == 0, "frame {n}");
         assert_eq!(
@@ -520,15 +548,9 @@ fn reads_only_what_scrolls_in() {
     }
     let mut screen = Screen::new(at(0));
     for n in 0..60 {
-        let rect = Rect {
-            x: 0,
-            y: n * 13,
-            width: 400,
-            height: 300,
-        };
-        let mut frame = page.part(rect);
+        let mut frame = sight(&page, n * 13, 300);
         let square = spin(&mut frame, 360, 10, n);
-        screen.follow(frame, at(n));
+        screen.follow(frame.picture(), at(n));
         let places = screen.take(at(n));
         let text = |y: u32, height: u32| Rect {
             x: 0,
@@ -547,23 +569,16 @@ fn reads_only_what_scrolls_in() {
 fn reads_a_line_again_when_it_leaves_the_edge() {
     let mut page = frame(400, 400);
     let line = write(&mut page, "國文의 글", 20, 276);
-    let part = |y: u32| {
-        page.part(Rect {
-            x: 0,
-            y,
-            width: 400,
-            height: 300,
-        })
-    };
+    let part = |y: u32| sight(&page, y, 300);
     for distance in 1..=60 {
         // It may also scroll while lines are looked for, and while they are read.
         for scrolls_at in 0..3 {
             let mut screen = Screen::new(at(0));
-            screen.follow(part(0), at(0));
+            screen.follow(part(0).picture(), at(0));
             screen.take(at(0));
             for step in 0..3 {
                 if step == scrolls_at {
-                    screen.follow(part(distance), at(9));
+                    screen.follow(part(distance).picture(), at(9));
                 }
                 match step {
                     0 => screen.expect(&[line.rect], &part(0)),
@@ -588,23 +603,17 @@ fn reads_only_what_scrolls_in_below_a_header_that_stays() {
         write(&mut page, text, 20, 20 + 40 * row as u32);
     }
     let sight = |n: u32| {
-        let (y, height) = (n * 13, 300);
-        let mut sight = page.part(Rect {
-            x: 0,
-            y,
-            width: 400,
-            height,
-        });
+        let mut sight = sight(&page, n * 13, 300);
         let header = write(&mut sight, "文化", 300, 10);
         (sight, header)
     };
     let mut screen = Screen::new(at(0));
     let (first, header) = sight(0);
-    screen.follow(first.clone(), at(0));
+    screen.follow(first.picture(), at(0));
     screen.take(at(0));
     screen.add(vec![reading(&first, &header)], &first);
     for n in 1..20 {
-        screen.follow(sight(n).0, at(4 * n));
+        screen.follow(sight(n).0.picture(), at(4 * n));
         let places = screen.take(at(4 * n));
         assert!(places.iter().all(|place| place.y > 200), "{n}: {places:?}");
         assert_eq!(screen.known().len(), 1);
@@ -628,7 +637,7 @@ fn reads_a_word_that_comes_where_the_same_word_was() {
     let mut screen = Screen::new(at(0));
     for from in 0..4 {
         let (frame, lines) = rows(from);
-        screen.follow(frame.clone(), at(9 * from as u32));
+        screen.follow(frame.picture(), at(9 * from as u32));
         let places = screen.take(at(9 * from as u32));
         let found = lines
             .iter()
@@ -666,10 +675,10 @@ fn follows_what_scrolled_and_changed_its_color_while_it_was_read() {
         .flat_map(|frame| [(frame, 0), (frame, 2)])
     {
         let mut screen = Screen::new(at(0));
-        screen.follow(first.clone(), at(0));
+        screen.follow(first.picture(), at(0));
         screen.take(at(0));
         for (n, frame) in (0..).zip([&first, between, &last]) {
-            screen.follow(frame.clone(), at(n));
+            screen.follow(frame.picture(), at(n));
             if n == found_at {
                 screen.expect(&boxes(&lines), &first);
             }
@@ -692,9 +701,9 @@ fn reads_what_the_edge_cut_while_lines_were_looked_for() {
         write(&mut later, text, 20, y);
     }
     let mut screen = Screen::new(at(0));
-    screen.follow(first.clone(), at(0));
+    screen.follow(first.picture(), at(0));
     screen.take(at(0));
-    screen.follow(later, at(1));
+    screen.follow(later.picture(), at(1));
     screen.expect(&boxes(&lines), &first);
     screen.add(lines.clone(), &first);
     screen.finish();
@@ -708,13 +717,7 @@ fn reads_anew_what_comes_back_at_the_edge() {
     let height = SIZE + 40;
     // The ink of the line is at 60 - y, and its patch begins one pixel above.
     for y in 20..=60 {
-        let rect = Rect {
-            x: 0,
-            y,
-            width: 400,
-            height,
-        };
-        let (rows, top) = (page.part(rect), 56_u32.saturating_sub(y));
+        let (rows, top) = (sight(&page, y, height), 56_u32.saturating_sub(y));
         let line = readings[0].rect;
         let found = Rect {
             y: top,
@@ -751,7 +754,7 @@ fn reads_what_something_ran_over_now_and_then() {
     let times = (0..150).filter(|&n| {
         let mut frame = frame(400, 300);
         spin(&mut frame, n * 24 % 376, 200, n);
-        screen.follow(frame, at(n));
+        screen.follow(frame.picture(), at(n));
         !screen.take(at(n)).is_empty()
     });
     // At the start, where the square comes back every half a second, and every half a second behind it.
@@ -773,16 +776,16 @@ fn keeps_rows_apart_that_begin_with_the_same_word() {
         let [(first, lines), (later, now)] = rows.map(|rows| screen(&rows, 170));
         for late in 0..=lines.len() {
             let mut screen = Screen::new(at(0));
-            screen.follow(first.clone(), at(0));
+            screen.follow(first.picture(), at(0));
             screen.take(at(0));
             screen.expect(&boxes(&lines), &first);
             for (n, line) in lines.iter().enumerate() {
                 if n == late {
-                    screen.follow(later.clone(), at(1));
+                    screen.follow(later.picture(), at(1));
                 }
                 screen.add(vec![line.clone()], &first);
             }
-            screen.follow(later.clone(), at(1));
+            screen.follow(later.picture(), at(1));
             screen.finish();
             let places = screen.take(at(9));
             for line in &now {
@@ -801,9 +804,9 @@ fn reads_again_what_changed_while_it_was_read() {
     let (old, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
     let (new, now) = screen(&["國文의 글", "文化가 길다"], 60);
     let mut screen = Screen::new(at(0));
-    screen.follow(old.clone(), at(0));
+    screen.follow(old.picture(), at(0));
     screen.take(at(0));
-    screen.follow(new, at(1));
+    screen.follow(new.picture(), at(1));
     screen.add(lines, &old);
     assert_eq!(screen.known(), &now[..1]);
     let places = screen.take(at(30));
@@ -830,13 +833,13 @@ const BLUE: [u8; 4] = [255, 200, 150, 255];
 fn keeps_what_it_read_while_the_colors_change() {
     let (plain, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
     let mut screen = Screen::new(at(0));
-    screen.follow(plain.clone(), at(0));
+    screen.follow(plain.picture(), at(0));
     screen.take(at(0));
     screen.add(lines.clone(), &plain);
     for n in 1..90 {
         let share = (n as f32 / 30.0).sin().abs() * 0.7;
         let frame = paint(&plain, |_, pixel| mix(pixel, BLUE, share));
-        screen.follow(frame, at(n));
+        screen.follow(frame.picture(), at(n));
         assert!(screen.take(at(n)).is_empty(), "frame {n}");
         let [blue, green, red, _] = mix(PAPER, BLUE, share);
         let paper = [red, green, blue];
@@ -852,7 +855,7 @@ fn keeps_what_it_read_while_the_colors_change() {
 fn adds_a_line_read_before_the_colors_changed() {
     let (old, lines) = screen(&["國文의 글"], 60);
     let mut screen = Screen::new(at(0));
-    screen.follow(paint(&old, |_, pixel| mix(pixel, BLUE, 0.3)), at(0));
+    screen.follow(paint(&old, |_, pixel| mix(pixel, BLUE, 0.3)).picture(), at(0));
     screen.add(lines.clone(), &old);
     assert_eq!(boxes(screen.known()), boxes(&lines));
 }
@@ -907,14 +910,17 @@ fn reads_text_that_slowly_turns_into_other_text() {
     let (old, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
     let (new, now) = screen(&["國文의 글", "文化가 길다", "大韓民國"], 60);
     let mut screen = Screen::new(at(0));
-    screen.follow(old.clone(), at(0));
+    screen.follow(old.picture(), at(0));
     screen.take(at(0));
     screen.add(lines, &old);
     let mut unread = vec![false; now.len()];
     for n in 1..=150 {
         let share = (n as f32 / 120.0).min(1.0);
         let pixels = new.bgra.as_chunks().0;
-        screen.follow(paint(&old, |at, pixel| mix(pixel, pixels[at], share)), at(n));
+        screen.follow(
+            paint(&old, |at, pixel| mix(pixel, pixels[at], share)).picture(),
+            at(n),
+        );
         let places = screen.take(at(n));
         for (unread, line) in unread.iter_mut().zip(&now) {
             // Any reading before this is of a text that can hardly be seen.
@@ -934,16 +940,16 @@ fn keeps_the_words_around_something_that_moves() {
     };
     let (first, lines) = step(0);
     let mut screen = Screen::new(at(0));
-    screen.follow(first.clone(), at(0));
+    screen.follow(first.picture(), at(0));
     screen.take(at(0));
     // It has changed by the time it is read.
-    screen.follow(step(1).0, at(1));
+    screen.follow(step(1).0.picture(), at(1));
     assert!(screen.shows(lines[0].rect, &first));
     screen.add(lines.clone(), &first);
     for n in 2..90 {
         let patches: Vec<_> = screen.known().iter().map(|line| &line.patches).collect();
         assert_eq!(patches, [&lines[0].patches, &lines[1].patches], "frame {n}");
-        screen.follow(step(n).0, at(n));
+        screen.follow(step(n).0.picture(), at(n));
         assert!(screen.take(at(n)).is_empty(), "frame {n}");
     }
 

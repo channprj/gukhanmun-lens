@@ -53,6 +53,8 @@ fn open(path: &str) -> Result<Frame, Error> {
         })
         .collect();
     Ok(Frame {
+        x: 0,
+        y: 0,
         width: info.width,
         height: info.height,
         bgra,

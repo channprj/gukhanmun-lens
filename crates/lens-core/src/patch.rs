@@ -28,8 +28,8 @@ pub fn patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
     let bottom = patches.iter().map(|patch| patch.rect.bottom()).max().unwrap_or(0);
     let missing = (pitch as u32 * 4 / 5).saturating_sub(bottom - top);
     for Patch { rect, .. } in &mut patches {
-        rect.y = top.saturating_sub(missing / 2);
-        rect.height = (bottom + missing / 2).min(frame.height) - rect.y;
+        rect.y = top.saturating_sub(missing / 2).max(frame.y);
+        rect.height = (bottom + missing / 2).min(frame.rect().bottom()) - rect.y;
     }
     patches
 }
@@ -157,7 +157,8 @@ fn patch(
 
     // The box of a line can cut the ends of its characters, or hold some of the next line.
     let center = (rect.y + rect.height / 2) as f32;
-    let rows = (center - pitch * 0.65) as u32..((center + pitch * 0.65) as u32).min(frame.height);
+    let (first, end) = (frame.y, frame.rect().bottom());
+    let rows = ((center - pitch * 0.65) as u32).max(first)..((center + pitch * 0.65) as u32).min(end);
     let row = |y: u32| frame.row(left..right + 1, y).iter();
     let foreground = *rows
         .clone()
@@ -204,12 +205,13 @@ fn patch(
     // `pitch` is a few pixels off on a line with few characters, and the rows can end in the middle of a stroke.
     let more = (pitch / 4.0) as u32;
     if top == rows.start {
-        top -= (top.saturating_sub(more)..top).rev().take_while(has_text).count() as u32;
-    }
-    if bottom == rows.end {
-        bottom += (bottom..(bottom + more).min(frame.height))
+        top -= (top.saturating_sub(more).max(first)..top)
+            .rev()
             .take_while(has_text)
             .count() as u32;
+    }
+    if bottom == rows.end {
+        bottom += (bottom..(bottom + more).min(end)).take_while(has_text).count() as u32;
     }
     let inside = Rect {
         y: top,
@@ -221,7 +223,7 @@ fn patch(
         return None;
     }
     // The edge of the frame cuts this text, so what was read is not what it says.
-    if ink.x == 0 || ink.y == 0 || ink.right() == frame.width || ink.bottom() == frame.height {
+    if is_cut(ink, frame) {
         return None;
     }
 
@@ -241,6 +243,12 @@ fn patch(
         foreground: rgb(foreground),
         background: rgb(background),
     })
+}
+
+/// Whether `ink` may go on beyond the edge of `frame`.
+pub fn is_cut(ink: Rect, frame: &Frame) -> bool {
+    let all = frame.rect();
+    ink.x == all.x || ink.y == all.y || ink.right() == all.right() || ink.bottom() == all.bottom()
 }
 
 /// The box around everything in `rect` that differs by more than `limit` from `background`.

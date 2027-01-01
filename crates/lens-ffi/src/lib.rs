@@ -7,9 +7,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::{ptr, slice};
 
-use lens_core::Reading;
+use lens_core::{Picture, Reading, Rect};
 
-use lens::{Lens, Picture};
+use lens::Lens;
 
 #[repr(C)]
 pub struct LensPatch {
@@ -62,13 +62,11 @@ pub unsafe extern "C" fn lens_follow(
         let picture = Picture {
             bgra,
             stride,
-            origin: [x, y],
-            width,
-            scale,
+            rect: Rect { x, y, width, height },
         };
-        lens.follow(picture, again, &|readings, origin| {
+        lens.follow(picture, scale, again, &|readings| {
             // SAFETY: the caller promises it.
-            unsafe { hand_over(readings, origin, show, context) }
+            unsafe { hand_over(readings, show, context) }
         });
         Ok(())
     });
@@ -79,9 +77,9 @@ pub unsafe extern "C" fn lens_follow(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lens_read(lens: &Lens, show: LensShow, context: *mut c_void) -> bool {
     guard(|| {
-        lens.read(&|readings, origin| {
+        lens.read(&|readings| {
             // SAFETY: the caller promises it.
-            unsafe { hand_over(readings, origin, show, context) }
+            unsafe { hand_over(readings, show, context) }
         })
     })
     .is_some()
@@ -89,7 +87,7 @@ pub unsafe extern "C" fn lens_read(lens: &Lens, show: LensShow, context: *mut c_
 
 /// # Safety
 /// `show` takes `context`.
-unsafe fn hand_over(readings: &[Reading], [x, y]: [u32; 2], show: LensShow, context: *mut c_void) {
+unsafe fn hand_over(readings: &[Reading], show: LensShow, context: *mut c_void) {
     let patches = || readings.iter().flat_map(|reading| &reading.patches);
     let hangul: Vec<CString> = patches()
         .map(|patch| CString::new(patch.hangul.as_str()).unwrap_or_default())
@@ -97,8 +95,8 @@ unsafe fn hand_over(readings: &[Reading], [x, y]: [u32; 2], show: LensShow, cont
     let patches: Vec<LensPatch> = patches()
         .zip(&hangul)
         .map(|(patch, hangul)| LensPatch {
-            x: x + patch.rect.x,
-            y: y + patch.rect.y,
+            x: patch.rect.x,
+            y: patch.rect.y,
             width: patch.rect.width,
             height: patch.rect.height,
             hangul: hangul.as_ptr(),
