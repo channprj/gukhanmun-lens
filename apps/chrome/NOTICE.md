@@ -1,6 +1,6 @@
 # 고지
 
-Chrome 확장 프로그램 "국한문 렌즈"에 든 것과 그 이용 조건이다. 소스는
+브라우저 확장 프로그램 "국한문 렌즈"에 든 것과 그 이용 조건이다. 소스는
 <https://github.com/channprj/gukhanmun-lens>에 있다. 아래에 다른 라이선스를 적은 것 말고는 GPL-3.0-only이고, 전문은
 확장 프로그램의 `vendor/LICENSE`와 [저장소의 LICENSE](https://github.com/channprj/gukhanmun-lens/blob/main/LICENSE)에 있다.
 
