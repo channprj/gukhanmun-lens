@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::sight::{Sight, View};
-use crate::tint::{TILE, is_tinted, looks_same, tiles};
+use crate::tint::{TILE, Tint, is_tinted, looks_same, tiles};
 use crate::track::{add, follow};
 use crate::{Frame, Picture, Reading, Rect, Shift};
 
@@ -124,6 +124,7 @@ impl Screen {
         // What scrolled did not move by itself, and can be read at once. So can what came in over the edge.
         let (mut scrolled, mut moved) = (Vec::new(), Vec::new());
         let mut changes = vec![Change::Nothing; self.tiles.len()];
+        let mut tint = None;
         for at in changed {
             let tile = &mut self.tiles[at];
             let from = tile.rect.moved(-distance).filter(|from| was.holds(from));
@@ -133,7 +134,7 @@ impl Screen {
                     scrolled.push((at, Some(from)))
                 }
                 Some(_) if was.holds(&tile.rect) => {
-                    if tile.is_tinted(old, new) {
+                    if tile.is_tinted(old, new, &mut tint) {
                         changes[at] = Change::Color;
                     } else {
                         moved.push(at);
@@ -151,7 +152,9 @@ impl Screen {
                 && self.grid.touching(rect).all(|at| {
                     let part = self.tiles[at].rect.common(&rect);
                     changes[at] != Change::Other
-                        || part.is_none_or(|part| self.tiles[at].looks_same(part, old.frame, new.frame))
+                        || part.is_none_or(|part| {
+                            self.tiles[at].looks_same(part, old.frame, new.frame, &mut None)
+                        })
                 })
         };
         let mut again = Vec::new();
@@ -343,7 +346,14 @@ impl Screen {
             patches: Vec::new(),
             is_whole: false,
         });
-        let open = self.now(open.collect(), frame, &mut Vec::new());
+        let mut open = self.now(open.collect(), frame, &mut Vec::new());
+        // One that left the screen can look like what another begins with, which needs no reading.
+        open.retain(|open| {
+            let is_part = |known: &Reading| {
+                known.is_whole && known.rect.covers(&open.rect) && known.rect.length() > open.rect.length()
+            };
+            !self.known.iter().any(is_part)
+        });
         // What was read of a part of these lines only stays until they are read.
         for known in &mut self.known {
             known.is_whole &= !open.iter().any(|line| line.rect.covers(&known.rect));
@@ -465,12 +475,12 @@ impl Grid {
 
 impl Tile {
     /// Whether only the colors of the tile changed.
-    fn is_tinted(&mut self, old: Sight, new: Sight) -> bool {
+    fn is_tinted(&mut self, old: Sight, new: Sight, last: &mut Option<Tint>) -> bool {
         // One color turns into another, and there is nothing else to see.
         if self.look.is_none() && old.is_plain(self.rect) && new.is_plain(self.rect) {
             return true;
         }
-        let is_tinted = self.looks_same(self.rect, old.frame, new.frame);
+        let is_tinted = self.looks_same(self.rect, old.frame, new.frame, last);
         if is_tinted && self.look.is_none() {
             self.look = Some(old.frame.part(self.rect));
         }
@@ -478,9 +488,9 @@ impl Tile {
     }
 
     /// Whether `part` of the tile shows in `new` what it did when the tile last changed, where `old` is the last frame.
-    fn looks_same(&self, part: Rect, old: &Frame, new: &Frame) -> bool {
+    fn looks_same(&self, part: Rect, old: &Frame, new: &Frame, last: &mut Option<Tint>) -> bool {
         let old = self.look.as_ref().unwrap_or(old);
-        looks_same(part, old, new, Shift::default())
+        looks_same(part, old, new, Shift::default(), last)
     }
 
     fn due(&self, turn: Instant, moving_turn: Instant) -> Option<Instant> {
