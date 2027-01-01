@@ -6,6 +6,6 @@ mod tests;
 mod track;
 mod types;
 
-pub use patch::patches;
+pub use patch::{patches, pitch};
 pub use track::{Cache, add, follow, unread};
 pub use types::{Frame, Line, Patch, Reading, Rect, Span};

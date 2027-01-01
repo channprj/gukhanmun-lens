@@ -34,10 +34,14 @@ pub fn patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
     patches
 }
 
-/// The usual distance between two characters of the line, without spaces.
-fn pitch(text: &[char], line: &Line) -> f32 {
+/// The usual distance between two characters of the line, without spaces. Punctuation can be half as wide.
+pub fn pitch(text: &[char], line: &Line) -> f32 {
     let mut distances: Vec<f32> = (1..text.len())
-        .filter(|&at| text[at - 1] >= '\u{2e80}' && text[at] >= '\u{2e80}')
+        .filter(|&at| {
+            text[at - 1..=at]
+                .iter()
+                .all(|c| *c >= '\u{2e80}' && c.is_alphanumeric())
+        })
         .map(|at| line.centers[at] - line.centers[at - 1])
         .collect();
     distances.sort_by(f32::total_cmp);

@@ -1,6 +1,6 @@
 //! Reads the characters in one line of text.
 
-use lens_core::{Frame, Line, Rect};
+use lens_core::{Frame, Line, Rect, pitch};
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::TensorRef;
@@ -55,6 +55,7 @@ impl Reader {
                 add(" ", (piece.x + piece.width) as f32);
             }
         }
+        join_hanja(&mut line);
         Ok(line)
     }
 
@@ -72,6 +73,22 @@ impl Reader {
         }
         Ok(best)
     }
+}
+
+/// Drops the spaces that the model sees between hanja that stand as close as any others. They would split words, and
+/// 學 年 reads as 학 연.
+fn join_hanja(line: &mut Line) {
+    let text: Vec<char> = line.text.chars().collect();
+    let is_hanja = |at: usize| matches!(text.get(at), Some('\u{4e00}'..='\u{9fff}'));
+    // On the sample screens this leaves 1 of 11 such spaces and takes 2 of 107 real ones. At 1.25 it would take 14.
+    let least = 1.15 * pitch(&text, line);
+    let keep = |at: usize| {
+        let is_between = text[at] == ' ' && at > 0 && is_hanja(at - 1) && is_hanja(at + 1);
+        !is_between || line.centers[at + 1] - line.centers[at - 1] >= least
+    };
+    let kept: Vec<usize> = (0..text.len()).filter(|&at| keep(at)).collect();
+    line.centers = kept.iter().map(|&at| line.centers[at]).collect();
+    line.text = kept.into_iter().map(|at| text[at]).collect();
 }
 
 fn argmax(scores: &[f32]) -> usize {
@@ -150,4 +167,31 @@ fn axis(from: usize, to: usize) -> Vec<(usize, usize, f32)> {
             (first, (first + 1).min(from - 1), position - first as f32)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn joins_hanja_that_stand_together() {
+        // What the model gave for 金氏의 學校 第三學年.
+        let mut line = Line {
+            rect: Rect {
+                x: 8,
+                y: 14,
+                width: 136,
+                height: 19,
+            },
+            text: "金 氏의 學校 第三 學 年".into(),
+            centers: [19, 25, 32, 44, 54, 63, 76, 87, 95, 108, 114, 123, 130, 136]
+                .map(|x| x as f32)
+                .into(),
+        };
+        join_hanja(&mut line);
+        // The one before 學年 is as wide as some real ones.
+        assert_eq!(line.text, "金氏의 學校 第三 學年");
+        assert_eq!(line.centers[..3], [19.0, 32.0, 44.0]);
+        assert_eq!(line.centers.len(), line.text.chars().count());
+    }
 }

@@ -238,6 +238,22 @@ fn keeps_the_color_behind_each_word() {
 }
 
 #[test]
+fn takes_no_half_wide_bracket_for_a_character() {
+    let text: Vec<char> = "「國文」『文化』".chars().collect();
+    let line = Line {
+        rect: Rect {
+            x: 0,
+            y: 0,
+            width: 140,
+            height: 30,
+        },
+        text: text.iter().collect(),
+        centers: vec![5.0, 20.0, 40.0, 55.0, 65.0, 80.0, 100.0, 115.0],
+    };
+    assert_eq!(pitch(&text, &line), 20.0);
+}
+
+#[test]
 fn leaves_what_it_should_not_change() {
     let count = |text: &str, x, y| {
         let mut frame = frame(400, 60);
