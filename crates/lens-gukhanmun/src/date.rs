@@ -30,20 +30,38 @@ pub fn write_in_digits(text: &mut [char]) -> Vec<Range<usize>> {
     found
 }
 
-/// Writes 年 after a number as 년 and returns where. The program would read 十年前 as 십연전.
-pub fn write_years(text: &mut [char]) -> Vec<Range<usize>> {
+/// Writes 年 and 兩 after a number as 년 and 냥 and returns where. The program would read 十年前 as 십연전.
+pub fn write_units(text: &mut [char]) -> Vec<Range<usize>> {
     let is_number = |c: char| {
         c.is_ascii_digit() || "０１２３４５６７８９〇○零一二三四五六七八九十百千萬万億兆".contains(c)
     };
     let mut found = Vec::new();
     for at in 1..text.len() {
         let space = usize::from(at > 1 && text[at - 1].is_whitespace());
-        if text[at] == '年' && is_number(text[at - 1 - space]) {
-            text[at] = '년';
-            found.push(at..at + 1);
-        }
+        let next = &text[at + 1..];
+        let hangul = match text[at] {
+            '年' if is_number(text[at - 1 - space]) && counts_years(next, space > 0) => '년',
+            '兩' if is_number(text[at - 1]) && !next.first().is_some_and(|&c| is_hanja(c)) => '냥',
+            _ => continue,
+        };
+        text[at] = hangul;
+        found.push(at..at + 1);
     }
     found
+}
+
+/// Whether the 年 before `next` is a unit. It begins another word in 同一年齡 and 100萬 年金, but not in 1997年金融危機 and
+/// 30 年金利.
+fn counts_years(next: &[char], spaced: bool) -> bool {
+    match next {
+        ['齡' | '輩' | '俸' | '鑑' | '譜', ..] | ['長' | '少', '者', ..] => false,
+        ['金', rest @ ..] => !spaced || matches!(rest, ['利' | '庫' | '婚', ..]),
+        _ => true,
+    }
+}
+
+fn is_hanja(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}')
 }
 
 fn digit(c: char) -> Option<char> {

@@ -86,9 +86,9 @@ test("writes a year given digit by digit in digits", async () => {
 });
 
 test("corrects readings that the dictionary gets wrong", async () => {
-  await page.run("document.body.insertAdjacentHTML('beforeend', '<p id=readings>金氏의 第六條, 昨年末 二月八日과 二十六日, 十年前 將軍</p>')");
+  await page.run("document.body.insertAdjacentHTML('beforeend', '<p id=readings>金氏의 第六條, 昨年末 二月八日과 二十六日, 十年前 將軍, 同一年齡의 全州李氏, 千兩</p>')");
   await page.press();
-  await page.until("document.querySelector('#readings').textContent === '김씨의 제육조, 작년말 이월팔일과 이십육일, 십년전 장군'");
+  await page.until("document.querySelector('#readings').textContent === '김씨의 제육조, 작년말 이월팔일과 이십육일, 십년전 장군, 동일연령의 전주이씨, 천냥'");
   await page.press();
 });
 

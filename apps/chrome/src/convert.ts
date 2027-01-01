@@ -18,8 +18,12 @@ const DATE = new RegExp(`(?<!${DIGIT})${DIGIT}{4}年(?:\\s*${DIGIT}{1,2}月(?!\\
 const inDigits = (date: string) =>
   date.replace(new RegExp(DIGIT, "g"), (digit) => String(Math.max(0, "〇一二三四五六七八九".indexOf(digit))));
 
-// The converter would read 十年前 as 십연전.
-const YEAR = /(?<=[0-9０-９〇○零一二三四五六七八九十百千萬万億兆]\s?)年/g;
+// The converter would read 十年前 as 십연전 and 千兩 as 천량. 年 begins another word in 同一年齡 and 100萬 年金, but not in
+// 1997年金融危機 and 30 年金利.
+const NUMBER = "[0-9０-９〇○零一二三四五六七八九十百千萬万億兆]";
+const YEAR = new RegExp(`(?<=${NUMBER}\\s?)年(?!齡|輩|俸|鑑|譜|長者|少者|(?<=\\s年)金(?![利庫婚]))`, "g");
+// 一兩日 is not money.
+const MONEY = new RegExp(`(?<=${NUMBER})兩(?![\\u{3400}-\\u{9fff}\\u{f900}-\\u{faff}\\u{20000}-\\u{3ffff}])`, "gu");
 
 /** Returns a function from mixed-script text to hangul. `read(name)` gives the bytes of a file of the extension. */
 export async function loadConverter(read: (name: string) => Promise<ArrayBuffer>) {
@@ -32,5 +36,6 @@ export async function loadConverter(read: (name: string) => Promise<ArrayBuffer>
     OPTIONS,
     dictionaries.map((bytes) => ({ format: "fst", bytes: new Uint8Array(bytes) })),
   );
-  return (text: string) => converter.convert(text.replace(DATE, inDigits).replace(YEAR, "년"), "text");
+  return (text: string) =>
+    converter.convert(text.replace(DATE, inDigits).replace(YEAR, "년").replace(MONEY, "냥"), "text");
 }
