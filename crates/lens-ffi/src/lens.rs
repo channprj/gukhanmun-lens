@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::path::Path;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
@@ -85,13 +86,17 @@ impl Lens {
             let now = Instant::now();
             let places = state.screen.take(now);
             if !places.is_empty() {
+                // The places are those of this frame.
+                let (frame, known) = (state.screen.frame().clone(), state.screen.known().to_vec());
+                let scale = state.scale;
                 drop(state);
-                let result = self.read_places(&mut engine, &places, show);
+                let result = self.read_places(&mut engine, &places, &frame, scale, &known, show);
                 state = lock(&self.state);
                 if result.is_err() {
                     state.screen.put_back(&places, Instant::now());
-                    return result;
                 }
+                state.screen.finish();
+                result?;
                 continue;
             }
             match state.screen.next() {
@@ -105,27 +110,27 @@ impl Lens {
         }
     }
 
-    /// Reads the lines in `places` that are not known, a few at a time.
+    /// Reads the lines in `places` of `frame` that are not `known`, a few at a time.
     fn read_places(
         &self,
         engine: &mut Engine,
         places: &[Rect],
+        frame: &Frame,
+        scale: u32,
+        known: &[Reading],
         show: &dyn Fn(&[Reading]),
     ) -> Result<(), Error> {
-        let (frame, scale, known) = {
-            let state = lock(&self.state);
-            let screen = &state.screen;
-            (screen.frame().clone(), state.scale, screen.known().to_vec())
-        };
         let add = |readings| {
             let mut state = lock(&self.state);
-            state.screen.add(readings, &frame);
+            state.screen.add(readings, frame);
             show(state.screen.known());
         };
         let small = frame.at_1x(scale);
         let (mut seen, mut new) = (Vec::new(), Vec::new());
-        for rect in unread(engine.find(&small, scale, places)?, &known) {
-            match engine.cache.get(&frame, rect) {
+        let lines = unread(engine.find(&small, scale, places)?, known);
+        lock(&self.state).screen.expect(&lines, frame);
+        for rect in lines {
+            match engine.cache.get(frame, rect) {
                 Some(reading) => seen.push(reading),
                 None => new.push(rect),
             }
@@ -135,9 +140,9 @@ impl Lens {
         }
         for step in new.chunks(STEP) {
             let mut step = step.to_vec();
-            step.retain(|line| lock(&self.state).screen.shows(*line, &frame));
+            step.retain(|line| lock(&self.state).screen.shows(*line, frame));
             if !step.is_empty() {
-                add(engine.read(&frame, &small, scale, &step)?);
+                add(engine.read(frame, &small, scale, &step)?);
             }
         }
         Ok(())
@@ -145,33 +150,50 @@ impl Lens {
 }
 
 impl Engine {
-    /// The boxes of the lines that touch `places`.
+    /// The boxes of the lines that touch `places`, which come from the top down.
     fn find(&mut self, small: &Frame, scale: u32, places: &[Rect]) -> Result<Vec<Rect>, Error> {
-        let top = places.iter().map(|place| place.y).min().unwrap_or(0) / scale;
-        let bottom = places.iter().map(Rect::bottom).max().unwrap_or(0) / scale;
-        let mut rows = top.saturating_sub(CONTEXT)..(bottom + CONTEXT).min(small.height);
-        loop {
-            let mut found = self.ocr.find(&small.part(Rect {
+        // Searching the rows between places that are far apart could take longer than all the rest.
+        let mut bands: Vec<Range<u32>> = Vec::new();
+        for place in places {
+            let (top, bottom) = (place.y / scale, place.bottom() / scale);
+            let rows = top.saturating_sub(CONTEXT)..(bottom + CONTEXT).min(small.height);
+            match bands.last_mut() {
+                Some(last) if rows.start <= last.end => last.end = last.end.max(rows.end),
+                _ => bands.push(rows),
+            }
+        }
+
+        let mut lines = Vec::new();
+        for rows in bands {
+            let found = self.ocr.find(&small.part(Rect {
                 x: 0,
                 y: rows.start,
                 width: small.width,
                 height: rows.end - rows.start,
             }))?;
-            let mut is_cut = false;
-            found.retain_mut(|rect| {
+            for mut rect in found {
                 rect.y += rows.start;
-                let is_at_edge = rect.y == rows.start && rows.start > 0
+                let is_cut = rect.y == rows.start && rows.start > 0
                     || rect.bottom() == rows.end && rows.end < small.height;
-                *rect = rect.scaled(scale);
-                let is_wanted = places.iter().any(|place| place.touches(rect));
-                is_cut |= is_wanted && is_at_edge;
-                is_wanted
-            });
-            if !is_cut {
-                return Ok(found);
+                let line = rect.scaled(scale);
+                if places.iter().any(|place| place.touches(&line)) {
+                    if is_cut {
+                        let whole = [Rect {
+                            x: 0,
+                            y: 0,
+                            width: small.width,
+                            height: small.height,
+                        }
+                        .scaled(scale)];
+                        let mut all = self.find(small, scale, &whole)?;
+                        all.retain(|line| places.iter().any(|place| place.touches(line)));
+                        return Ok(all);
+                    }
+                    lines.push(line);
+                }
             }
-            rows = 0..small.height;
         }
+        Ok(lines)
     }
 
     /// Reads the lines of `frame` in `boxes`, where `small` is the frame at one pixel per point.

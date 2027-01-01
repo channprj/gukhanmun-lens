@@ -161,11 +161,16 @@ fn reads_a_cut_line_again_when_the_rest_appears() {
     old.height = last.bottom();
     old.bgra.truncate((old.width * old.height * 4) as usize);
 
-    let whole = known.clone();
-    assert_eq!(follow(known.clone(), &old, &old.clone()), whole);
-    let (new, now) = screen(&lines, 40);
-    known = follow(known, &old, &new);
-    assert_eq!(unread(boxes(&now), &known), [now[1].rect]);
+    // A word that the edge cuts has no patch.
+    known[1].patches.clear();
+
+    assert_eq!(follow(known.clone(), &old, &old.clone()), known);
+    // The page scrolled, or the area grew.
+    for top in [40, 60] {
+        let (new, now) = screen(&lines, top);
+        let known = follow(known.clone(), &old, &new);
+        assert_eq!(unread(boxes(&now), &known), [now[1].rect]);
+    }
 }
 
 #[test]
@@ -516,25 +521,154 @@ fn reads_a_line_again_when_it_leaves_the_edge() {
         })
     };
     for distance in 1..=60 {
-        // It may also scroll while the line is being read.
-        for is_read_late in [false, true] {
+        // It may also scroll while lines are looked for, and while they are read.
+        for scrolls_at in 0..3 {
             let mut screen = Screen::new(at(0));
             screen.follow(part(0), at(0));
             screen.take(at(0));
-            let lines = vec![reading(&part(0), &line)];
-            if is_read_late {
-                screen.follow(part(distance), at(9));
-                screen.add(lines, &part(0));
-            } else {
-                screen.add(lines, &part(0));
-                assert_eq!(screen.known().len(), 1);
-                screen.follow(part(distance), at(9));
+            for step in 0..3 {
+                if step == scrolls_at {
+                    screen.follow(part(distance), at(9));
+                }
+                match step {
+                    0 => screen.expect(&[line.rect], &part(0)),
+                    1 => screen.add(vec![reading(&part(0), &line)], &part(0)),
+                    _ => {}
+                }
             }
+            screen.finish();
             assert!(screen.known().is_empty());
             let y = line.rect.y - distance;
             let now = Rect { y, ..line.rect };
-            assert!(is_in(&screen.take(at(9)), now), "{distance} {is_read_late}");
+            assert!(is_in(&screen.take(at(9)), now), "{distance} at {scrolls_at}");
         }
+    }
+}
+
+#[test]
+fn reads_only_what_scrolls_in_below_a_header_that_stays() {
+    let mut page = frame(400, 900);
+    for row in 0..20 {
+        let text = ["國文의 글", "歷史가 길다", "大韓民國", "民主化"][row % 4];
+        write(&mut page, text, 20, 20 + 40 * row as u32);
+    }
+    let sight = |n: u32| {
+        let (y, height) = (n * 13, 300);
+        let mut sight = page.part(Rect {
+            x: 0,
+            y,
+            width: 400,
+            height,
+        });
+        let header = write(&mut sight, "文化", 300, 10);
+        (sight, header)
+    };
+    let mut screen = Screen::new(at(0));
+    let (first, header) = sight(0);
+    screen.follow(first.clone(), at(0));
+    screen.take(at(0));
+    screen.add(vec![reading(&first, &header)], &first);
+    for n in 1..20 {
+        screen.follow(sight(n).0, at(4 * n));
+        let places = screen.take(at(4 * n));
+        assert!(places.iter().all(|place| place.y > 200), "{n}: {places:?}");
+        assert_eq!(screen.known().len(), 1);
+    }
+}
+
+#[test]
+fn reads_a_word_that_comes_where_the_same_word_was() {
+    let texts = [
+        "國文", "歷史", "大韓", "民國", "文化", "人民", "主權", "憲法", "學校", "日本",
+    ];
+    let rows = |from: usize| {
+        let mut frame = frame(400, 300);
+        let rows = (0..7).flat_map(|row| {
+            let y = 20 + 40 * row as u32;
+            [("合格", 20, y), (texts[from + row], 200, y)]
+        });
+        let lines: Vec<Line> = rows.map(|(text, x, y)| write(&mut frame, text, x, y)).collect();
+        (frame, lines)
+    };
+    let mut screen = Screen::new(at(0));
+    for from in 0..4 {
+        let (frame, lines) = rows(from);
+        screen.follow(frame.clone(), at(9 * from as u32));
+        let places = screen.take(at(9 * from as u32));
+        let found = lines
+            .iter()
+            .filter(|line| places.iter().any(|place| place.touches(&line.rect)));
+        let rects = unread(found.clone().map(|line| line.rect).collect(), screen.known());
+        let new = found.filter(|line| rects.contains(&line.rect));
+        screen.add(new.map(|line| reading(&frame, line)).collect(), &frame);
+        assert_eq!(
+            unread(lines.iter().map(|line| line.rect).collect(), screen.known()),
+            []
+        );
+        assert_eq!(screen.known().len(), lines.len());
+    }
+}
+
+#[test]
+fn reads_again_what_changed_its_color_and_scrolled_while_it_was_read() {
+    let texts = ["國文의 글", "歷史가 길다"];
+    let [(first, lines), (later, now)] = [60, 47].map(|top| screen(&texts, top));
+    let [dim, scrolled] = [&first, &later].map(|frame| paint(frame, |_, pixel| mix(pixel, BLUE, 0.3)));
+    let mut screen = Screen::new(at(0));
+    screen.follow(first.clone(), at(0));
+    screen.take(at(0));
+    screen.expect(&boxes(&lines), &first);
+    screen.follow(dim, at(9));
+    screen.follow(scrolled, at(18));
+    screen.add(lines, &first);
+    screen.finish();
+    let places = screen.take(at(18));
+    assert!(
+        now.iter()
+            .all(|line| screen.known().contains(line) || is_in(&places, line.rect))
+    );
+}
+
+#[test]
+fn reads_anew_what_comes_back_at_the_edge() {
+    let (page, readings) = screen(&["國文의 글"], 60);
+    let height = SIZE + 40;
+    // The ink of the line is at 60 - y, and its patch begins one pixel above.
+    for y in 20..=60 {
+        let rect = Rect {
+            x: 0,
+            y,
+            width: 400,
+            height,
+        };
+        let (rows, top) = (page.part(rect), 56_u32.saturating_sub(y));
+        let line = readings[0].rect;
+        let found = Rect {
+            y: top,
+            height: line.bottom().min(y + height) - y - top,
+            ..line
+        };
+
+        // What the edge cut, or may have cut, does not stand for the line elsewhere.
+        let mut cache = Cache::default();
+        cache.put(
+            &rows,
+            &Reading {
+                rect: found,
+                patches: Vec::new(),
+                is_whole: true,
+            },
+        );
+        let is_cut = y == 60 || y == 20;
+        assert_eq!(cache.get(&page, line).is_none(), is_cut, "{y}");
+
+        cache = Cache::default();
+        cache.put(&page, &readings[0]);
+        let read = cache.get(&rows, found);
+        assert_eq!(read.is_none(), is_cut, "{y}");
+        // A patch past the edge would end this.
+        let dim = paint(&rows, |_, pixel| mix(pixel, BLUE, 0.1));
+        follow(read.into_iter().collect(), &rows, &dim);
     }
 }
 

@@ -62,7 +62,7 @@ pub fn follow_where(
             }
             // The edge of the frame can cut a line that touches it, and now the rest of the line may be there.
             let touches_edge = reading.rect.y == 0 || reading.rect.bottom() + 1 >= old.height;
-            if shift != 0 && touches_edge {
+            if reading.is_whole && touches_edge && (shift != 0 || old.height != new.height) {
                 return None;
             }
             last = shift;
@@ -71,7 +71,8 @@ pub fn follow_where(
                 ..reading.rect
             };
             let is_whole = reading.is_whole && whole.is_some();
-            (rect.bottom() <= new.height).then_some(Reading {
+            let is_inside = is_inside(rect, new) && patches.iter().all(|patch| is_inside(patch.rect, new));
+            is_inside.then_some(Reading {
                 rect,
                 patches,
                 is_whole,
@@ -98,6 +99,11 @@ pub fn is_same(rect: Rect, old: &Frame, new: &Frame, top: u32) -> bool {
         let columns = rect.x..rect.right();
         old.row(columns.clone(), rect.y + row) == new.row(columns, top + row)
     })
+}
+
+/// A patch is a little larger than its word, and the edge can cut it where the line goes.
+fn is_inside(rect: Rect, frame: &Frame) -> bool {
+    rect.y < frame.height && rect.bottom() <= frame.height
 }
 
 fn shift(mut patches: Vec<Patch>, x: i32, y: i32) -> Vec<Patch> {
@@ -133,10 +139,11 @@ pub fn add(known: &mut Vec<Reading>, new: Vec<Reading>) {
         })
     };
     known.retain_mut(|reading| {
+        let had_words = !reading.patches.is_empty();
         if !reading.is_whole {
             reading.patches.retain(|patch| !is_covered(patch.rect));
         }
-        !is_covered(reading.rect) && (reading.is_whole || !reading.patches.is_empty())
+        !is_covered(reading.rect) && !(had_words && reading.patches.is_empty())
     });
     known.extend(new);
 }
@@ -151,10 +158,11 @@ impl Cache {
 
     pub fn get(&self, frame: &Frame, rect: Rect) -> Option<Reading> {
         let (key, ink) = key(frame, rect)?;
-        let patches = self.0.get(&key)?.clone();
-        Some(Reading {
+        let patches = shift(self.0.get(&key)?.clone(), ink.x as i32, ink.y as i32);
+        let is_inside = patches.iter().all(|patch| is_inside(patch.rect, frame));
+        is_inside.then_some(Reading {
             rect,
-            patches: shift(patches, ink.x as i32, ink.y as i32),
+            patches,
             is_whole: true,
         })
     }
@@ -173,9 +181,12 @@ impl Cache {
 }
 
 /// A hash of the text in `rect`, and where the text is. Blank space around it does not count, because the same line gets
-/// a slightly different box in every frame.
+/// a slightly different box in every frame. None when the edge may have cut it, because what was read is not all of it then.
 fn key(frame: &Frame, rect: Rect) -> Option<(u64, Rect)> {
     let ink = ink(frame, rect, frame.pixel(rect.x, rect.y), INK)?;
+    if ink.y == 0 || ink.bottom() == frame.height {
+        return None;
+    }
     let mut hasher = DefaultHasher::new();
     for y in ink.y..ink.bottom() {
         frame.row(ink.x..ink.right(), y).hash(&mut hasher);

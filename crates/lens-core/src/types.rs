@@ -4,7 +4,7 @@ use std::ops::Range;
 use serde::Serialize;
 
 /// A box in frame pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct Rect {
     pub x: u32,
     pub y: u32,
@@ -143,6 +143,7 @@ pub struct Patch {
 pub struct Reading {
     pub rect: Rect,
     pub patches: Vec<Patch>,
-    /// False when the line changed after it was read, and only the words in `patches` still show.
+    /// False when the line changed after it was read, and only the words in `patches` still show. Also when it is still
+    /// being read, and there are none.
     pub is_whole: bool,
 }
