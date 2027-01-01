@@ -70,7 +70,8 @@ def bench_text(_):
     lines = ["國漢文混用으로 쓴 大韓民國의 歷史를 읽는다.", "政府는 來日 經濟政策을 發表한다.",
              "女子와 男女, 音樂과 樂園, 不動産 法律", "六月에 金氏가 東市를 지났다."]
     args = [binary(), *RESIDENT, "--format", "text/html", "--rendering", "ruby-on-hanja",
-            "--numerals", "hangul-phonetic"]
+            "--numerals", "hangul-phonetic", "--no-collapse-parens", "--no-loanwords", "--segmentation", "eager",
+            "--dictionary", CACHE.parent / "crates/lens-gukhanmun/readings.gukfst"]
     spawn = []
     for _ in range(20):
         t = time.perf_counter()

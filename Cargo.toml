@@ -10,6 +10,7 @@ publish = false
 [workspace.dependencies]
 lens-assets = { path = "crates/lens-assets" }
 lens-core = { path = "crates/lens-core" }
+lens-gukhanmun = { path = "crates/lens-gukhanmun" }
 lens-ocr = { path = "crates/lens-ocr" }
 
 # The models are unusably slow without optimization.
