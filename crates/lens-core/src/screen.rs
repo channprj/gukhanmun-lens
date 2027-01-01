@@ -354,11 +354,20 @@ impl Screen {
         });
         let mut open = self.now(open.collect(), frame, &mut Vec::new());
         // One that left the screen can look like what another begins with, which needs no reading.
+        let all = self.view.frame.rect();
+        let stays = |open: &Reading| {
+            let places = lines
+                .iter()
+                .flat_map(|line| [line.down(0), line.down(self.scrolled)]);
+            places
+                .flatten()
+                .any(|place| place.common(&all) == Some(open.rect))
+        };
         open.retain(|open| {
             let is_part = |known: &Reading| {
                 known.is_whole && known.rect.covers(&open.rect) && known.rect.width > open.rect.width
             };
-            !self.known.iter().any(is_part)
+            stays(open) || !self.known.iter().any(is_part)
         });
         self.known.extend(open);
         let lost = self.lost(lines, Sight::bare(frame), self.view.sight(), self.scrolled);
