@@ -24,6 +24,11 @@ pub fn follow(known: Vec<Reading>, old: &Frame, new: &Frame) -> Vec<Reading> {
             // Most lines move together. The rest stay, like a fixed header, or moved on their own.
             let other = (1..new.height as i32).flat_map(|distance| [-distance, distance]);
             last = [last, 0].into_iter().chain(other).find(|&shift| is_at(shift))?;
+            // The edge of the frame can cut a line that touches it, and now the rest of the line may be there.
+            let touches_edge = reading.rect.y == 0 || reading.rect.bottom() + 1 >= old.height;
+            if last != 0 && touches_edge {
+                return None;
+            }
             let rect = Rect {
                 y: reading.rect.y.checked_add_signed(last)?,
                 ..reading.rect

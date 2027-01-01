@@ -149,6 +149,22 @@ fn moves_what_it_read_with_the_screen() {
 }
 
 #[test]
+fn reads_a_cut_line_again_when_the_rest_appears() {
+    let lines = ["國文의 글", "歷史가 길다"];
+    let (mut old, mut known) = screen(&lines, 60);
+    let last = &mut known[1].rect;
+    last.height -= SIZE / 3;
+    old.height = last.bottom();
+    old.bgra.truncate((old.width * old.height * 4) as usize);
+
+    let whole = known.clone();
+    assert_eq!(follow(known.clone(), &old, &old.clone()), whole);
+    let (new, now) = screen(&lines, 40);
+    known = follow(known, &old, &new);
+    assert_eq!(unread(boxes(&now), &known), [now[1].rect]);
+}
+
+#[test]
 fn remembers_lines_that_come_back() {
     let (first, readings) = screen(&["國文의 글"], 20);
     let mut cache = Cache::default();
