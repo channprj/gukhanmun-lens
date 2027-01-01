@@ -34,14 +34,15 @@ pub fn patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
     patches
 }
 
-/// Whether the word is likely a picture on a button, alone or before its name in hangul. A menu button reads as 三 and a
-/// folder as 日, as surely as text does.
+/// Whether the word is likely a picture on a button, alone or before its name. A menu button reads as 三 and a folder as
+/// 日, as surely as text does.
 fn is_icon(text: &[char], chars: &Range<usize>, ink: Rect) -> bool {
     *chars == (0..1)
         && text.get(1).is_none_or(|c| c.is_whitespace())
-        && !text[1..].iter().any(|c| ('㐀'..='鿿').contains(c))
         && match text[0] {
-            '一' | '二' | '三' | '口' | '曰' | '田' | '回' | '呂' | '品' | '全' | '曲' => true,
+            // Items of a document in hanja are numbered so.
+            '一' | '二' | '三' => !text[1..].iter().any(|c| ('㐀'..='鿿').contains(c)),
+            '口' | '曰' | '田' | '回' | '呂' | '品' | '全' | '曲' => true,
             // As text these are narrow, and stand alone where a table asks for a date.
             '日' | '目' => ink.width >= ink.height,
             _ => false,
@@ -96,11 +97,17 @@ fn gap(frame: &Frame, line: &Line, text: &[char], pitch: f32, chars: &Range<usiz
     let neighbor = neighbor.filter(|&at| text.get(at).is_some_and(|c| !c.is_whitespace()));
     let reach = pitch / 4.0;
     let (guess, start) = match neighbor.map(|at| line.centers[at]) {
-        // After a narrow mark such as “ the middle lies inside the word. Beyond the center of the mark is its other side.
+        // After a narrow mark such as “ the middle lies inside the word. Beyond the center of the mark is its other side,
+        // but only the center of a slash is sure enough to rule that out. Others can lie inside the word.
         Some(neighbor) if side < 0 => {
             let middle = (center + neighbor) / 2.0;
-            let guess = (center - pitch * 0.45).min(middle).max(neighbor);
-            (guess, neighbor.max(guess - reach))
+            let is_slash = text[chars.start - 1] == '/';
+            let start = if is_slash {
+                neighbor
+            } else {
+                neighbor.min(center - pitch * 0.6)
+            };
+            ((center - pitch * 0.45).min(middle).max(start), start)
         }
         Some(neighbor) => ((center + neighbor) / 2.0, 0.0),
         // The centers are a few pixels off. In a space, too far is better than too close.
@@ -156,8 +163,8 @@ fn patch(
         .clone()
         .flat_map(row)
         .max_by_key(|pixel| distance(**pixel, background))?;
-    // On a picture the most common color can be that of the text. The columns beside the word are blank. Where they are the
-    // borders of a table, there are columns of paper next to them.
+    // On a picture the most common color can be that of the text, and the columns beside the word are blank. But they can
+    // also be the borders of a table. Then there is paper between them and the word.
     let edges = [left, right].map(|x| usual(frame, Rect { x, width: 1, ..rect }));
     let is_paper = |x: u32| {
         let column = pixels(frame, Rect { x, width: 1, ..rect });
@@ -165,10 +172,20 @@ fn patch(
         paper.count() as u32 * 10 > rect.height * 9
     };
     let reach = (pitch / 4.0) as u32;
-    let is_swapped = [left, right].iter().zip(&edges).all(|(x, edge)| {
-        let mut near = x.saturating_sub(reach)..(x + reach + 1).min(frame.width);
-        distance(*edge, foreground) < distance(*edge, background) && !near.any(is_paper)
-    });
+    let is_ink = edges.map(|edge| distance(edge, foreground) < distance(edge, background));
+    let inner = [
+        (left..(left + reach).min(right)).find(|x| is_paper(*x)),
+        ((right - reach.min(right - left)..right + 1).rev()).find(|x| is_paper(*x)),
+    ];
+    let is_swapped = is_ink == [true; 2] && inner == [None; 2];
+    let left = inner[0].filter(|_| is_ink[0]).unwrap_or(left);
+    let right = inner[1].filter(|_| is_ink[1]).unwrap_or(right).max(left);
+    let inside = Rect {
+        x: left,
+        width: right + 1 - left,
+        ..rect
+    };
+    let row = |y: u32| frame.row(left..right + 1, y).iter();
     let (foreground, background) = if is_swapped {
         (background, edges[0])
     } else {

@@ -98,7 +98,7 @@ fn boxes(readings: &[Reading]) -> Vec<Rect> {
 #[test]
 fn reads_nothing_on_a_screen_it_has_seen() {
     let (frame, known) = screen(&["國文의 글", "한글만", "大韓民國"], 20);
-    let after = follow(known.clone(), &frame, &frame.clone());
+    let after = follow(known.clone(), &frame, &frame.clone(), 0);
     assert_eq!(after, known);
     // The detector gives the same lines slightly different boxes.
     let found = boxes(&known).into_iter().map(|rect| Rect {
@@ -114,7 +114,7 @@ fn reads_nothing_on_a_screen_it_has_seen() {
 fn reads_only_the_line_that_changed() {
     let (old, known) = screen(&["國文의 글", "歷史가 길다", "大韓民國"], 20);
     let (new, now) = screen(&["國文의 글", "文化가 길다", "大韓民國"], 20);
-    let mut known = follow(known, &old, &new);
+    let mut known = follow(known, &old, &new, 0);
     assert_eq!(unread(boxes(&now), &known), [now[1].rect]);
     add(&mut known, vec![now[1].clone()]);
     assert_eq!(unread(boxes(&now), &known), []);
@@ -125,7 +125,7 @@ fn reads_only_the_line_that_changed() {
 fn reads_a_line_again_when_it_grows() {
     let (old, known) = screen(&["國文의 글"], 20);
     let (new, now) = screen(&["國文의 글  大韓民國"], 20);
-    let mut known = follow(known, &old, &new);
+    let mut known = follow(known, &old, &new, 0);
     assert_eq!(unread(boxes(&now), &known), boxes(&now));
     add(&mut known, now.clone());
     assert_eq!(known, now);
@@ -139,17 +139,17 @@ fn moves_what_it_read_with_the_screen() {
     let header = write(&mut old, "文化", 300, 20);
     write(&mut new, "文化", 300, 20);
     known.push(reading(&old, &header));
-    let after = follow(known.clone(), &old, &new);
+    let after = follow(known.clone(), &old, &new, 0);
     assert_eq!(after[..3], now);
     assert_eq!(after[3], known[3]);
 
     // The first line has left the screen.
     let (new, _) = screen(&lines[1..], 20);
-    let after = follow(now, &screen(&lines, 47).0, &new);
+    let after = follow(now, &screen(&lines, 47).0, &new, 0);
     assert_eq!(after.len(), 2);
 
     // Another area.
-    assert_eq!(follow(after, &new, &frame(300, 300)), []);
+    assert_eq!(follow(after, &new, &frame(300, 300), 0), []);
 }
 
 #[test]
@@ -164,11 +164,11 @@ fn reads_a_cut_line_again_when_the_rest_appears() {
     // A word that the edge cuts has no patch.
     known[1].patches.clear();
 
-    assert_eq!(follow(known.clone(), &old, &old.clone()), known);
+    assert_eq!(follow(known.clone(), &old, &old.clone(), 0), known);
     // The page scrolled, or the area grew.
     for top in [40, 60] {
         let (new, now) = screen(&lines, top);
-        let known = follow(known.clone(), &old, &new);
+        let known = follow(known.clone(), &old, &new, 0);
         assert_eq!(unread(boxes(&now), &known), [now[1].rect]);
     }
 }
@@ -288,11 +288,45 @@ fn takes_no_border_of_a_table_for_the_paper() {
         }
         let patches = patches(&frame, &line, &spans("人民"));
         let colors: Vec<_> = patches.iter().map(|patch| patch.background).collect();
+        assert_eq!(colors, [[PAPER[2], PAPER[1], PAPER[0]]], "{gap}");
+    }
+}
+
+#[test]
+fn keeps_the_colors_of_a_badge_in_a_line() {
+    for padding in 6..9 {
+        let mut frame = frame(400, 60);
+        let text = "人民 한한한한한";
+        let line = write(&mut frame, text, 20, 20);
+        let blue = [232, 115, 26, 255];
+        for (x, y) in (16..44).flat_map(|y| (20 - padding..20 + 2 * SIZE - 1 + padding).map(move |x| (x, y)))
+        {
+            let is_text = frame.pixel(x, y) == BLACK;
+            set(&mut frame, x, y, if is_text { PAPER } else { blue });
+        }
+        let patches = patches(&frame, &line, &spans(text));
+        let colors: Vec<_> = patches.iter().map(|patch| patch.background).collect();
+        assert_eq!(colors, [[26, 115, 232]], "{padding}");
+    }
+}
+
+#[test]
+fn covers_all_of_a_word_behind_a_mark() {
+    for error in 0..8 {
+        let mut frame = frame(400, 60);
+        let mut line = write(&mut frame, "國·文", 20, 20);
+        let (mark, word) = (20 + SIZE, 20 + 2 * SIZE);
+        for (x, y) in (0..SIZE).flat_map(|y| (mark..word).map(move |x| (x, 20 + y))) {
+            let is_dot = (mark + 7..mark + 10).contains(&x) && (28..31).contains(&y);
+            set(&mut frame, x, y, if is_dot { BLACK } else { PAPER });
+        }
+        // Reading gives a center of the mark that is too close to the word, or in it.
+        line.centers[1] = (word - 4 + error) as f32;
+        let patches = patches(&frame, &line, &spans("國·文"));
         assert!(
-            colors
-                .iter()
-                .all(|color| *color == [PAPER[2], PAPER[1], PAPER[0]]),
-            "{gap}: {colors:?}"
+            (mark + 10..word).contains(&patches[1].rect.x),
+            "{error}: {:?}",
+            patches[1].rect
         );
     }
 }
@@ -365,6 +399,7 @@ fn leaves_what_it_should_not_change() {
     // A menu button, and text that looks like one.
     assert_eq!(count("三", 20, 20), 0);
     assert_eq!(count("三 차림표", 20, 20), 0);
+    assert_eq!(count("品 財務", 20, 20), 1);
     // Items of a document in hanja are numbered so.
     assert_eq!(count("三 財政", 20, 20), 2);
     assert_eq!(count("第三", 20, 20), 1);
@@ -610,23 +645,61 @@ fn reads_a_word_that_comes_where_the_same_word_was() {
 }
 
 #[test]
-fn reads_again_what_changed_its_color_and_scrolled_while_it_was_read() {
+fn follows_what_scrolled_and_changed_its_color_while_it_was_read() {
     let texts = ["國文의 글", "歷史가 길다"];
-    let [(first, lines), (later, now)] = [60, 47].map(|top| screen(&texts, top));
-    let [dim, scrolled] = [&first, &later].map(|frame| paint(frame, |_, pixel| mix(pixel, BLUE, 0.3)));
+    let [(first, lines), (later, _)] = [60, 47].map(|top| screen(&texts, top));
+    // The second line gets another color behind it, as a row under the pointer does.
+    let light = |frame: &Frame, top: usize| {
+        paint(frame, |at, pixel| {
+            let share = if at / 400 < top { 0.0 } else { 0.3 };
+            mix(pixel, BLUE, share)
+        })
+    };
+    let last = light(&later, 77);
+    let now = texts.iter().zip([47, 87]).flat_map(|(text, y)| {
+        let line = write(&mut frame(400, 300), text, 20, y);
+        reading(&last, &line).patches
+    });
+    let now: Vec<Patch> = now.collect();
+    for (between, found_at) in [&later, &light(&first, 90)]
+        .into_iter()
+        .flat_map(|frame| [(frame, 0), (frame, 2)])
+    {
+        let mut screen = Screen::new(at(0));
+        screen.follow(first.clone(), at(0));
+        screen.take(at(0));
+        for (n, frame) in (0..).zip([&first, between, &last]) {
+            screen.follow(frame.clone(), at(n));
+            if n == found_at {
+                screen.expect(&boxes(&lines), &first);
+            }
+        }
+        assert!(lines.iter().all(|line| screen.shows(line.rect, &first)));
+        screen.add(lines.clone(), &first);
+        screen.finish();
+        let patches = screen.known().iter().flat_map(|line| &line.patches);
+        assert!(patches.eq(&now), "{found_at}");
+    }
+}
+
+#[test]
+fn reads_what_the_edge_cut_while_lines_were_looked_for() {
+    let texts = ["國文의 글", "歷史가 길다"];
+    // Afterwards the edge cuts the blank space below the second line.
+    let (first, lines) = screen(&texts, 230);
+    let mut later = frame(400, 300);
+    for (text, y) in texts.iter().zip([238, 278]) {
+        write(&mut later, text, 20, y);
+    }
     let mut screen = Screen::new(at(0));
     screen.follow(first.clone(), at(0));
     screen.take(at(0));
+    screen.follow(later, at(1));
     screen.expect(&boxes(&lines), &first);
-    screen.follow(dim, at(9));
-    screen.follow(scrolled, at(18));
-    screen.add(lines, &first);
+    screen.add(lines.clone(), &first);
     screen.finish();
-    let places = screen.take(at(18));
-    assert!(
-        now.iter()
-            .all(|line| screen.known().contains(line) || is_in(&places, line.rect))
-    );
+    assert_eq!(screen.known().len(), 1);
+    assert!(is_in(&screen.take(at(9)), lines[1].rect));
 }
 
 #[test]
@@ -668,7 +741,7 @@ fn reads_anew_what_comes_back_at_the_edge() {
         assert_eq!(read.is_none(), is_cut, "{y}");
         // A patch past the edge would end this.
         let dim = paint(&rows, |_, pixel| mix(pixel, BLUE, 0.1));
-        follow(read.into_iter().collect(), &rows, &dim);
+        follow(read.into_iter().collect(), &rows, &dim, 0);
     }
 }
 
@@ -683,6 +756,44 @@ fn reads_what_something_ran_over_now_and_then() {
     });
     // At the start, where the square comes back every half a second, and every half a second behind it.
     assert!((2..=25).contains(&times.count()));
+}
+
+#[test]
+fn keeps_rows_apart_that_begin_with_the_same_word() {
+    // The page moves by one row, and the row at one end leaves the screen.
+    let moves = [
+        ["憲法 大韓/憲法 歷史/憲法 人民", "憲法 歷史/憲法 人民/憲法 文化"],
+        ["憲法 歷史/憲法 人民/憲法 文化", "憲法 大韓/憲法 歷史/憲法 人民"],
+        // It says what the one next to it begins with.
+        ["憲法/憲法 法/憲法 文化", "憲法 法/憲法 文化/憲法 人民"],
+        ["憲法 人民/憲法 法/憲法", "憲法 文化/憲法 人民/憲法 法"],
+    ];
+    for pages in moves {
+        let rows = pages.map(|page| page.split('/').collect::<Vec<_>>());
+        let [(first, lines), (later, now)] = rows.map(|rows| screen(&rows, 170));
+        for late in 0..=lines.len() {
+            let mut screen = Screen::new(at(0));
+            screen.follow(first.clone(), at(0));
+            screen.take(at(0));
+            screen.expect(&boxes(&lines), &first);
+            for (n, line) in lines.iter().enumerate() {
+                if n == late {
+                    screen.follow(later.clone(), at(1));
+                }
+                screen.add(vec![line.clone()], &first);
+            }
+            screen.follow(later.clone(), at(1));
+            screen.finish();
+            let places = screen.take(at(9));
+            for line in &now {
+                let is_known = screen.known().contains(line);
+                assert!(
+                    is_known || is_in(&places, line.rect),
+                    "{pages:?} {late}: {line:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -784,7 +895,7 @@ fn forgets_text_that_changed_with_the_colors() {
                 };
                 let old = paint(&old, |_, pixel| color(pixel));
                 let new = paint(new, |_, pixel| mix(color(pixel), gray(90), share));
-                let known = follow(vec![reading(&old, &line)], &old, &new);
+                let known = follow(vec![reading(&old, &line)], &old, &new, 0);
                 assert_eq!(known.len(), *count, "{at}: {text:?} on {paper:?}, {share}");
             }
         }
@@ -850,12 +961,12 @@ fn keeps_the_words_around_something_that_moves() {
 fn replaces_only_the_word_that_changed() {
     let (old, mut known) = screen(&["國文의 글과 歷史"], 60);
     let (new, now) = screen(&["國文의 글과 文化"], 60);
-    known = follow(known, &old, &new);
+    known = follow(known, &old, &new, 0);
     assert_eq!(known[0].patches, now[0].patches[..1]);
 
     // What is read next ends before the word that is left.
     let (shorter, now) = screen(&["國文"], 60);
-    let mut left = follow(known.clone(), &new, &shorter);
+    let mut left = follow(known.clone(), &new, &shorter, 0);
     assert_eq!(left[0].patches, known[0].patches);
     add(&mut left, now.clone());
     assert_eq!(left, now);

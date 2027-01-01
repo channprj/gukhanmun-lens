@@ -32,6 +32,8 @@ pub struct Screen {
     /// Row by row.
     tiles: Vec<Tile>,
     columns: usize,
+    /// How far down the screen went since the places to read were taken.
+    scrolled: i32,
     /// When anything may be read again, and when what moved may.
     turn: Instant,
     moving_turn: Instant,
@@ -58,6 +60,7 @@ impl Screen {
             known: Vec::new(),
             tiles: Vec::new(),
             columns: 0,
+            scrolled: 0,
             turn: now,
             moving_turn: now,
         }
@@ -78,14 +81,15 @@ impl Screen {
         let known = std::mem::take(&mut self.known);
         let new = self.frame.clone();
         if (old.width, old.height) != (new.width, new.height) {
-            self.known = follow(known, &old, &new);
+            self.known = follow(known, &old, &new, 0);
             self.tiles = tiles(&new, now);
             self.columns = new.width.div_ceil(TILE) as usize;
             return;
         }
 
         let changed = self.changed(&old);
-        let distance = self.scrolled(&old, &changed);
+        let distance = self.distance(&old, &changed);
+        self.scrolled += distance;
         // What scrolled did not move by itself, and can be read at once.
         let (mut scrolled, mut moved) = (Vec::new(), Vec::new());
         for at in changed {
@@ -102,11 +106,19 @@ impl Screen {
             let changed = scrolled.iter().map(|(at, _)| at).chain(&moved);
             let tiles = changed.map(|&at| &self.tiles[at]);
             let mut parts = tiles.filter_map(|tile| Some((tile, tile.rect.common(&rect)?)));
-            parts.all(|(tile, part)| tile.looks_same(part, &old, &new))
+            parts
+                .all(|(tile, part)| tile.looks_same(part, &old, &new))
+                .then_some(0)
         });
-        // A line can come to where another stayed that says the same.
+        // A line can come to where another stayed that says the same, or that says what the line begins with.
+        let whole = self.known.iter().filter(|reading| reading.is_whole);
+        let whole: Vec<Rect> = whole.map(|reading| reading.rect).collect();
         let mut places = HashSet::new();
-        self.known.retain(|reading| places.insert(reading.rect));
+        self.known.retain(|reading| {
+            let rank = (reading.rect.width, reading.is_whole);
+            let is_part = |line: &Rect| line.covers(&reading.rect) && (line.width, true) > rank;
+            !whole.iter().any(is_part) && places.insert(reading.rect)
+        });
 
         let was_unread: Vec<bool> = self.tiles.iter().map(|tile| tile.is_unread).collect();
         for (at, top) in scrolled {
@@ -128,14 +140,15 @@ impl Screen {
     }
 
     /// Has the `lines` of `old` read again that are still on the screen, in place or `distance` lower, but not known there
-    /// any more. The edge may have cut one, and another may have left its place to one that says the same.
+    /// any more. The edge may have cut one, and another may have left its place to one that says the same. Where the edge
+    /// cuts half of a line, it cuts its text too.
     fn look_for_lost(&mut self, lines: Vec<Rect>, old: &Frame, distance: i32) {
         let new = self.frame.clone();
         for line in lines {
             for shift in [0, distance] {
                 let y = line.y.saturating_add_signed(shift);
                 let bottom = line.bottom().saturating_add_signed(shift).min(new.height);
-                let Some(height) = bottom.checked_sub(y).filter(|height| *height > 0) else {
+                let Some(height) = bottom.checked_sub(y).filter(|height| height * 2 > line.height) else {
                     continue;
                 };
                 let now = Rect { y, height, ..line };
@@ -172,7 +185,7 @@ impl Screen {
     }
 
     /// How far down the screen scrolled what was in the tiles `changed` of `old`, or 0.
-    fn scrolled(&self, old: &Frame, changed: &[usize]) -> i32 {
+    fn distance(&self, old: &Frame, changed: &[usize]) -> i32 {
         let strips = changed.iter().step_by(changed.len() / STRIPS + 1).map(|&at| {
             let rect = self.tiles[at].rect;
             let width = STRIP_WIDTH.min(old.width - rect.x);
@@ -218,25 +231,37 @@ impl Screen {
 
     /// Notes the `lines` of `frame` that are going to be read, to know where they are by then.
     pub fn expect(&mut self, lines: &[Rect], frame: &Frame) {
-        let lines = lines.iter().map(|&rect| Reading {
+        let open = lines.iter().map(|&rect| Reading {
             rect,
             patches: Vec::new(),
             is_whole: false,
         });
-        self.known.extend(follow(lines.collect(), frame, &self.frame));
+        let open = follow(open.collect(), frame, &self.frame, self.scrolled);
+        self.known.extend(open);
+        self.look_for_lost(lines.to_vec(), frame, self.scrolled);
     }
 
     /// Has the lines read again that were expected and are still on the screen, but whose reading was not for what they
     /// look like now.
     pub fn finish(&mut self) {
-        let is_open = |reading: &mut Reading| !reading.is_whole && reading.patches.is_empty();
-        let open: Vec<Reading> = self.known.extract_if(.., is_open).collect();
+        let open: Vec<Reading> = self.known.extract_if(.., |reading| reading.is_open()).collect();
         open.iter().for_each(|reading| self.look_again(reading.rect));
     }
 
     /// Adds lines read from `frame`, which may be older than the newest one.
     pub fn add(&mut self, readings: Vec<Reading>, frame: &Frame) {
-        add(&mut self.known, follow(readings, frame, &self.frame));
+        let mut readings = follow(readings, frame, &self.frame, self.scrolled);
+        // A line that left the screen can look like what another one begins with, but is not expected there.
+        readings.retain(|new| {
+            let is_expected = |known: &Reading| known.is_open() && known.rect == new.rect;
+            let is_part = |known: &Reading| {
+                (known.is_whole || known.is_open())
+                    && known.rect.covers(&new.rect)
+                    && known.rect.width >= new.rect.width
+            };
+            self.known.iter().any(is_expected) || !self.known.iter().any(is_part)
+        });
+        add(&mut self.known, readings);
     }
 
     /// Whether some of what `line` holds in `frame` is still on the newest one. Only one end of it may move, as with a
@@ -248,7 +273,7 @@ impl Screen {
             patches: Vec::new(),
             is_whole: true,
         });
-        !follow(halves.into(), frame, &self.frame).is_empty()
+        !follow(halves.into(), frame, &self.frame, self.scrolled).is_empty()
     }
 
     /// Has `places` read again, after a while.
@@ -262,6 +287,7 @@ impl Screen {
 
     /// The places to read now. They count as read from here on.
     pub fn take(&mut self, now: Instant) -> Vec<Rect> {
+        self.scrolled = 0;
         let (turn, moving_turn) = (self.turn, self.moving_turn);
         let tiles = self.tiles.iter_mut();
         let due = tiles.filter(|tile| tile.due(turn, moving_turn).is_some_and(|due| due <= now));

@@ -25,6 +25,12 @@ impl Rect {
         self.common(other).is_some()
     }
 
+    /// Whether the middle of `other` is in here.
+    pub fn covers(&self, other: &Rect) -> bool {
+        let (x, y) = (other.x + other.width / 2, other.y + other.height / 2);
+        (self.x..self.right()).contains(&x) && (self.y..self.bottom()).contains(&y)
+    }
+
     /// What is in both.
     pub fn common(&self, other: &Rect) -> Option<Rect> {
         let (x, y) = (self.x.max(other.x), self.y.max(other.y));
@@ -146,4 +152,11 @@ pub struct Reading {
     /// False when the line changed after it was read, and only the words in `patches` still show. Also when it is still
     /// being read, and there are none.
     pub is_whole: bool,
+}
+
+impl Reading {
+    /// Whether the line is still being read.
+    pub fn is_open(&self) -> bool {
+        !self.is_whole && self.patches.is_empty()
+    }
 }
