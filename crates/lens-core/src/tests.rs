@@ -273,6 +273,60 @@ fn finds_the_colors_of_text_on_a_picture() {
 }
 
 #[test]
+fn takes_no_border_of_a_table_for_the_paper() {
+    for gap in 1..6 {
+        let mut frame = frame(400, 60);
+        let line = write(&mut frame, "人民", 20, 20);
+        for (at, y) in (0..3).flat_map(|at| (0..60).map(move |y| (at, y))) {
+            set(&mut frame, 20 - gap - at, y, BLACK);
+            set(&mut frame, 20 + 2 * SIZE - 1 + gap + at, y, BLACK);
+        }
+        let patches = patches(&frame, &line, &spans("人民"));
+        let colors: Vec<_> = patches.iter().map(|patch| patch.background).collect();
+        assert!(
+            colors
+                .iter()
+                .all(|color| *color == [PAPER[2], PAPER[1], PAPER[0]]),
+            "{gap}: {colors:?}"
+        );
+    }
+}
+
+#[test]
+fn leaves_the_slash_before_a_word() {
+    for width in 4..12 {
+        let mut frame = frame(400, 60);
+        let mut line = write(&mut frame, "國/文", 20, 20);
+        let (slash, next) = (20 + SIZE, 20 + 2 * SIZE);
+        for (x, y) in (0..SIZE).flat_map(|y| (slash..next).map(move |x| (x, y))) {
+            set(&mut frame, x, 20 + y, PAPER);
+        }
+        for y in 0..SIZE {
+            set(
+                &mut frame,
+                slash + 1 + (SIZE - 1 - y) * width / SIZE,
+                20 + y,
+                BLACK,
+            );
+        }
+        // The word follows right behind it, and reading gives a center too far to the left.
+        let word = write(&mut frame, "文", slash + width + 2, 20);
+        line.centers = vec![
+            line.centers[0],
+            (slash + 1 + width / 2) as f32,
+            word.centers[0] - 4.0,
+        ];
+        line.rect.width = word.rect.right() - line.rect.x;
+        let patches = patches(&frame, &line, &spans("國/文"));
+        assert!(
+            patches[1].rect.x > slash + width,
+            "{width}: {:?}",
+            patches[1].rect
+        );
+    }
+}
+
+#[test]
 fn takes_no_half_wide_bracket_for_a_character() {
     let text: Vec<char> = "「國文」『文化』".chars().collect();
     let line = Line {
@@ -306,6 +360,8 @@ fn leaves_what_it_should_not_change() {
     // A menu button, and text that looks like one.
     assert_eq!(count("三", 20, 20), 0);
     assert_eq!(count("三 차림표", 20, 20), 0);
+    // Items of a document in hanja are numbered so.
+    assert_eq!(count("三 財政", 20, 20), 2);
     assert_eq!(count("第三", 20, 20), 1);
     assert_eq!(count("우리 三", 20, 20), 1);
     assert_eq!(count("日", 20, 20), 1);

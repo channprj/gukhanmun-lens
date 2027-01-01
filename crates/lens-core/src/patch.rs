@@ -34,11 +34,12 @@ pub fn patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
     patches
 }
 
-/// Whether the word is likely a picture on a button, alone or before its name. A menu button reads as 三 and a folder as
-/// 日, as surely as text does.
+/// Whether the word is likely a picture on a button, alone or before its name in hangul. A menu button reads as 三 and a
+/// folder as 日, as surely as text does.
 fn is_icon(text: &[char], chars: &Range<usize>, ink: Rect) -> bool {
     *chars == (0..1)
         && text.get(1).is_none_or(|c| c.is_whitespace())
+        && !text[1..].iter().any(|c| ('㐀'..='鿿').contains(c))
         && match text[0] {
             '一' | '二' | '三' | '口' | '曰' | '田' | '回' | '呂' | '品' | '全' | '曲' => true,
             // As text these are narrow, and stand alone where a table asks for a date.
@@ -93,15 +94,19 @@ fn gap(frame: &Frame, line: &Line, text: &[char], pitch: f32, chars: &Range<usiz
     };
     let center = line.centers[center];
     let neighbor = neighbor.filter(|&at| text.get(at).is_some_and(|c| !c.is_whitespace()));
-    let guess = match neighbor {
-        // After a narrow mark such as “ the middle lies inside the word.
-        Some(neighbor) if side < 0 => (center - pitch * 0.45).min((center + line.centers[neighbor]) / 2.0),
-        Some(neighbor) => (center + line.centers[neighbor]) / 2.0,
-        // The centers are a few pixels off. In a space, too far is better than too close.
-        None => center + side as f32 * pitch * 0.65,
-    };
     let reach = pitch / 4.0;
-    ((guess - reach) as u32..=(guess + reach) as u32)
+    let (guess, start) = match neighbor.map(|at| line.centers[at]) {
+        // After a narrow mark such as “ the middle lies inside the word. Beyond the center of the mark is its other side.
+        Some(neighbor) if side < 0 => {
+            let middle = (center + neighbor) / 2.0;
+            let guess = (center - pitch * 0.45).min(middle).max(neighbor);
+            (guess, neighbor.max(guess - reach))
+        }
+        Some(neighbor) => ((center + neighbor) / 2.0, 0.0),
+        // The centers are a few pixels off. In a space, too far is better than too close.
+        None => (center + side as f32 * pitch * 0.65, 0.0),
+    };
+    (start.max(guess - reach) as u32..=(guess + reach) as u32)
         .map(|x| x.clamp(rect.x, rect.right() - 1))
         .min_by_key(|&x| {
             (
@@ -151,10 +156,20 @@ fn patch(
         .clone()
         .flat_map(row)
         .max_by_key(|pixel| distance(**pixel, background))?;
-    // On a picture the most common color can be that of the text. The columns beside the word are blank.
+    // On a picture the most common color can be that of the text. The columns beside the word are blank. Where they are the
+    // borders of a table, there are columns of paper next to them.
     let edges = [left, right].map(|x| usual(frame, Rect { x, width: 1, ..rect }));
-    let is_swapped = |edge: &[u8; 4]| distance(*edge, foreground) < distance(*edge, background);
-    let (foreground, background) = if edges.iter().all(is_swapped) {
+    let is_paper = |x: u32| {
+        let column = pixels(frame, Rect { x, width: 1, ..rect });
+        let paper = column.filter(|pixel| contrast(**pixel, background) <= INK / 2);
+        paper.count() as u32 * 10 > rect.height * 9
+    };
+    let reach = (pitch / 4.0) as u32;
+    let is_swapped = [left, right].iter().zip(&edges).all(|(x, edge)| {
+        let mut near = x.saturating_sub(reach)..(x + reach + 1).min(frame.width);
+        distance(*edge, foreground) < distance(*edge, background) && !near.any(is_paper)
+    });
+    let (foreground, background) = if is_swapped {
         (background, edges[0])
     } else {
         (foreground, background)
