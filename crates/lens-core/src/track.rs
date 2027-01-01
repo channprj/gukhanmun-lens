@@ -138,12 +138,7 @@ pub fn unread(mut found: Vec<Rect>, known: &[Reading]) -> Vec<Rect> {
 
 /// Adds `new` in place of the readings it covers, and of the words it covers in what is left of a line.
 pub fn add(known: &mut Vec<Reading>, new: Vec<Reading>) {
-    let is_covered = |rect: Rect| {
-        let (x, y) = (rect.x + rect.width / 2, rect.y + rect.height / 2);
-        new.iter().any(|new| {
-            (new.rect.x..new.rect.right()).contains(&x) && (new.rect.y..new.rect.bottom()).contains(&y)
-        })
-    };
+    let is_covered = |rect: Rect| new.iter().any(|new| new.rect.covers(&rect));
     known.retain_mut(|reading| {
         let had_words = !reading.patches.is_empty();
         if !reading.is_whole {

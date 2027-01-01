@@ -759,6 +759,44 @@ fn reads_what_something_ran_over_now_and_then() {
 }
 
 #[test]
+fn keeps_rows_apart_that_begin_with_the_same_word() {
+    // The page moves by one row, and the row at one end leaves the screen.
+    let moves = [
+        ["憲法 大韓/憲法 歷史/憲法 人民", "憲法 歷史/憲法 人民/憲法 文化"],
+        ["憲法 歷史/憲法 人民/憲法 文化", "憲法 大韓/憲法 歷史/憲法 人民"],
+        // It says what the one next to it begins with.
+        ["憲法/憲法 法/憲法 文化", "憲法 法/憲法 文化/憲法 人民"],
+        ["憲法 人民/憲法 法/憲法", "憲法 文化/憲法 人民/憲法 法"],
+    ];
+    for pages in moves {
+        let rows = pages.map(|page| page.split('/').collect::<Vec<_>>());
+        let [(first, lines), (later, now)] = rows.map(|rows| screen(&rows, 170));
+        for late in 0..=lines.len() {
+            let mut screen = Screen::new(at(0));
+            screen.follow(first.clone(), at(0));
+            screen.take(at(0));
+            screen.expect(&boxes(&lines), &first);
+            for (n, line) in lines.iter().enumerate() {
+                if n == late {
+                    screen.follow(later.clone(), at(1));
+                }
+                screen.add(vec![line.clone()], &first);
+            }
+            screen.follow(later.clone(), at(1));
+            screen.finish();
+            let places = screen.take(at(9));
+            for line in &now {
+                let is_known = screen.known().contains(line);
+                assert!(
+                    is_known || is_in(&places, line.rect),
+                    "{pages:?} {late}: {line:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn reads_again_what_changed_while_it_was_read() {
     let (old, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
     let (new, now) = screen(&["國文의 글", "文化가 길다"], 60);
