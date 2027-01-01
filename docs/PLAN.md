@@ -35,8 +35,9 @@ U0에서 정하고 나머지 단위가 함께 쓴다.
 
 ## U0. 뼈대
 
-- **파일:** `Cargo.toml`, `crates/lens-core/src/types.rs`, `assets.lock`, `xtask/`, `.github/workflows/ci.yml`
-- **변경:** Rust 워크스페이스와 공통 타입을 만든다. 바이너리와 모델을 해시로 고정해 빌드할 때만 내려받는다.
+- **파일:** `Cargo.toml`, `crates/lens-core/src/types.rs`, `assets.lock`, `crates/lens-assets/`, `.github/workflows/ci.yml`
+- **변경:** Rust 워크스페이스와 공통 타입을 만든다. 바이너리와 모델을 해시로 고정해 빌드할 때만 내려받는다. 해시가
+  틀리면 `cargo build`가 멈춰야 하므로 별도 명령이 아니라 각 크레이트의 `build.rs`가 `lens-assets`를 불러 확인한다.
 - **확인:** macOS, Windows, Linux CI에서 `cargo test`가 통과한다. 해시를 한 글자 바꾸면 빌드가 실패한다.
 
 ## U1. OCR
