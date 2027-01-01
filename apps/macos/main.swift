@@ -67,6 +67,7 @@ extension NSScreen {
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
 
         _ = shortcuts  // They work from here on.
+        Task { await load() }
         openLens()
     }
 
@@ -182,8 +183,8 @@ extension NSScreen {
         }
     }
 
-    /// Loads the library for the first lens. It stays for the life of the process.
-    private func load() async -> Engine? {
+    /// Loads the library, which stays for the life of the process. The first time after an installation it takes seconds.
+    @discardableResult private func load() async -> Engine? {
         let task = engine ?? Task.detached(priority: .userInitiated) {
             let program = Bundle.main.bundleURL.appending(path: "Contents/Helpers/gukhanmun").path
             let resources = Bundle.main.resourcePath ?? ""

@@ -59,10 +59,10 @@ private func show(context: UnsafeMutableRawPointer?, patches: UnsafePointer<Lens
 /// One stream of one display, for a lens that is anywhere on it. SCStream does not keep its output alive, so the lens holds
 /// this for as long as it runs.
 final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
-    /// Points above and below the lens that are read too, and points at its sides. A line is found well only with 48 points
-    /// around it, and a page under two fingers goes about a thousand points in a second, so a line has an eighth of a second
-    /// to become hangul before it comes into the lens. Few pages go sideways: there the longest words have to be whole.
-    private static let margin = CGSize(width: 64, height: 128)
+    /// Points around the lens that are read too. A line is found well only with 48 points around it, and a page under two
+    /// fingers goes about a thousand points in a second, so a line has an eighth of a second to become hangul before it comes
+    /// into the lens. A page in columns goes sideways.
+    private static let margin: CGFloat = 128
 
     private struct State: @unchecked Sendable {
         var area: CGRect
@@ -162,7 +162,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
         let whole = CGRect(origin: .zero, size: display.frame.size)
         let (old, part) = state.withLock { state in
             let old = state
-            let area = state.area.insetBy(dx: -Self.margin.width, dy: -Self.margin.height).intersection(whole)
+            let area = state.area.insetBy(dx: -Self.margin, dy: -Self.margin).intersection(whole)
             let part = area.applying(CGAffineTransform(scaleX: display.scale, y: display.scale))
             if state.picture != nil { state.part = part }
             (state.dirty, state.isQueued) = ([], false)
