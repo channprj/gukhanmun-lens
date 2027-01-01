@@ -7,7 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::{ptr, slice};
 
-use lens_core::{Frame, Reading};
+use lens_core::Reading;
 
 use lens::Lens;
 
@@ -51,14 +51,9 @@ pub unsafe extern "C" fn lens_follow(
     context: *mut c_void,
 ) {
     // SAFETY: the caller promises it.
-    let rows = unsafe { slice::from_raw_parts(bgra, stride * height as usize) };
+    let bgra = unsafe { slice::from_raw_parts(bgra, stride * height as usize) };
     guard(|| {
-        let mut bgra = Vec::with_capacity((width * height * 4) as usize);
-        for row in rows.chunks_exact(stride) {
-            bgra.extend_from_slice(&row[..width as usize * 4]);
-        }
-        let frame = Frame { width, height, bgra };
-        lens.follow(frame, scale, &|readings| {
+        lens.follow(bgra, stride, width, scale, &|readings| {
             // SAFETY: the caller promises it.
             unsafe { hand_over(readings, show, context) }
         });

@@ -53,13 +53,29 @@ impl Lens {
         })
     }
 
-    pub fn follow(&self, frame: Frame, scale: u32, show: &dyn Fn(&[Reading])) {
+    /// `bgra` holds rows of `stride` bytes, of which the first `width` pixels count.
+    pub fn follow(&self, bgra: &[u8], stride: usize, width: u32, scale: u32, show: &dyn Fn(&[Reading])) {
+        let rows = || bgra.chunks_exact(stride).map(|row| &row[..width as usize * 4]);
+        let height = rows().len() as u32;
         let mut screen = lock(&self.screen);
-        let known = std::mem::take(&mut screen.known);
-        screen.known = follow(known, &screen.frame, &frame);
-        screen.frame = Arc::new(frame);
-        screen.scale = scale;
-        screen.is_read = false;
+        let old = &screen.frame;
+        // The system sends the same frame again when something else on the display changes.
+        let is_same = (old.width, old.height) == (width, height)
+            && rows().eq(old.bgra.chunks_exact(width as usize * 4));
+        if !is_same {
+            let frame = Frame {
+                width,
+                height,
+                bgra: rows().collect::<Vec<_>>().concat(),
+            };
+            let known = std::mem::take(&mut screen.known);
+            *screen = Screen {
+                known: follow(known, &screen.frame, &frame),
+                frame: Arc::new(frame),
+                scale,
+                is_read: false,
+            };
+        }
         show(&screen.known);
     }
 
