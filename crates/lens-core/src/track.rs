@@ -46,7 +46,7 @@ pub fn follow(
             let is_at = |shift: &Shift| now(*shift).is_some_and(|(part, _)| old.is_at(part, new, *shift));
             let is_tinted = |shift: &Shift| now(*shift).is_some_and(|(_, now)| is_tinted(now, *shift));
             let tinted = || Some(([scrolled, Shift::default()].into_iter().find(is_tinted)?, true));
-            let shift = [last, Shift::default()].into_iter().find(is_at);
+            let shift = [last, scrolled, Shift::default()].into_iter().find(is_at);
             shift.map(|shift| (shift, false)).or_else(tinted)
         };
         let anywhere = || Some((old.find(rest(reading.rect, Shift::default())?, new)?, false));
@@ -147,7 +147,11 @@ pub fn unread(mut found: Vec<Rect>, known: &[Reading]) -> Vec<Rect> {
 
 /// Adds `new` in place of the readings it covers, and of the words it covers in what is left of a line.
 pub fn add(known: &mut Vec<Reading>, new: Vec<Reading>) {
-    let is_covered = |rect: Rect| new.iter().any(|new| new.rect.covers(&rect));
+    // The box of what is left of a line can reach over what the line went under.
+    let covers = |new: &Reading, rect: Rect| {
+        new.is_whole && new.rect.covers(&rect) || new.patches.iter().any(|patch| patch.rect.covers(&rect))
+    };
+    let is_covered = |rect: Rect| new.iter().any(|new| covers(new, rect));
     known.retain_mut(|reading| {
         let had_words = !reading.patches.is_empty();
         if !reading.is_whole {

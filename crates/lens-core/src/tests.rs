@@ -1158,6 +1158,50 @@ fn reads_what_something_ran_over_now_and_then() {
 }
 
 #[test]
+fn keeps_the_words_of_a_line_that_goes_under_a_side() {
+    // A table under a title, beside something else. The table goes sideways, and the title stays.
+    let show = |x: u32| {
+        let mut frame = frame(400, 120);
+        let row = write(&mut frame, "國民의 權利와 義務", x, 60);
+        for (x, y) in (0..96).flat_map(|x| (50..100).map(move |y| (x, y))) {
+            set(&mut frame, x, y, PAPER);
+        }
+        let title = write(&mut frame, "大韓", 20, 20);
+        (frame, title, row)
+    };
+    let (old, title, row) = show(110);
+    let (new, ..) = show(90);
+    let known = vec![reading(&old, &title), reading(&old, &row)];
+    assert_eq!(known[1].patches.len(), 3);
+    let mut view = View::new();
+    view.copy(new.picture()).unwrap();
+    let scrolled = Shift { x: -20, y: 0 };
+    let left = track::follow(
+        known,
+        Sight::bare(&old),
+        view.sight(),
+        scrolled,
+        |_, _| false,
+        &mut Vec::new(),
+    );
+    let words: Vec<usize> = left.iter().map(|reading| reading.patches.len()).collect();
+    assert_eq!(words, [1, 2]);
+}
+
+#[test]
+fn keeps_what_a_line_went_under() {
+    let mut frame = frame(400, 60);
+    let word = write(&mut frame, "大", 200, 20);
+    let mut known = vec![reading(&frame, &word)];
+    // What was read of a line, as far as it is still in sight. It goes on below the word.
+    let line = write(&mut frame, "國民의 權利", 20, 20);
+    let mut rest = reading(&frame, &line);
+    (rest.rect.width, rest.is_whole) = (300, false);
+    add(&mut known, vec![rest]);
+    assert_eq!(known.len(), 2);
+}
+
+#[test]
 fn keeps_rows_apart_that_begin_with_the_same_word() {
     // The page moves by one row, and the row at one end leaves the screen.
     let moves = [
