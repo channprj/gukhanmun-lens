@@ -15,15 +15,12 @@ pub fn follow(known: Vec<Reading>, old: &Frame, new: &Frame) -> Vec<Reading> {
     known
         .into_iter()
         .filter_map(|reading| {
-            let is_at = |shift: i32| {
-                let top = reading.rect.y.checked_add_signed(shift);
-                top.is_some_and(|top| {
-                    top + reading.rect.height <= new.height && is_same(reading.rect, old, new, top)
-                })
-            };
+            let is_at = |shift: i32| is_at(reading.rect, old, new, shift);
             // Most lines move together. The rest stay, like a fixed header, or moved on their own.
-            let other = (1..new.height as i32).flat_map(|distance| [-distance, distance]);
-            last = [last, 0].into_iter().chain(other).find(|&shift| is_at(shift))?;
+            last = [last, 0]
+                .into_iter()
+                .chain(shifts(new))
+                .find(|&shift| is_at(shift))?;
             // The edge of the frame can cut a line that touches it, and now the rest of the line may be there.
             let touches_edge = reading.rect.y == 0 || reading.rect.bottom() + 1 >= old.height;
             if last != 0 && touches_edge {
@@ -39,7 +36,18 @@ pub fn follow(known: Vec<Reading>, old: &Frame, new: &Frame) -> Vec<Reading> {
         .collect()
 }
 
-fn is_same(rect: Rect, old: &Frame, new: &Frame, top: u32) -> bool {
+/// How far something can move up or down in `frame`, nearest first.
+pub fn shifts(frame: &Frame) -> impl Iterator<Item = i32> {
+    (1..frame.height as i32).flat_map(|distance| [-distance, distance])
+}
+
+/// Whether what `rect` holds in `old` is `shift` lower in `new`.
+pub fn is_at(rect: Rect, old: &Frame, new: &Frame, shift: i32) -> bool {
+    let top = rect.y.checked_add_signed(shift);
+    top.is_some_and(|top| top + rect.height <= new.height && is_same(rect, old, new, top))
+}
+
+pub fn is_same(rect: Rect, old: &Frame, new: &Frame, top: u32) -> bool {
     let middle = rect.height / 2;
     // Rows at the edge are blank on most lines. The middle one tells two lines apart at once.
     (middle..rect.height).chain(0..middle).all(|row| {

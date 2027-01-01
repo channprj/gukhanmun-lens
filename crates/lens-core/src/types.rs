@@ -21,6 +21,10 @@ impl Rect {
         self.y + self.height
     }
 
+    pub fn touches(&self, other: &Rect) -> bool {
+        self.x < other.right() && other.x < self.right() && self.y < other.bottom() && other.y < self.bottom()
+    }
+
     pub fn scaled(self, scale: u32) -> Rect {
         Rect {
             x: self.x * scale,
@@ -59,6 +63,16 @@ impl Frame {
 
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         self.row(x..x + 1, y)[0]
+    }
+
+    /// The part of the frame in `rows`.
+    pub fn part(&self, rows: Range<u32>) -> Frame {
+        let row = self.width as usize * 4;
+        Frame {
+            width: self.width,
+            height: rows.end - rows.start,
+            bgra: self.bgra[rows.start as usize * row..rows.end as usize * row].to_vec(),
+        }
     }
 
     /// The frame at one pixel per point, where `scale` is the pixels per point it has now.

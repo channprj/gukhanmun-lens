@@ -1,3 +1,6 @@
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
 use crate::*;
 
 const PAPER: [u8; 4] = [248, 250, 252, 255];
@@ -329,4 +332,123 @@ fn halves_a_frame() {
     assert_eq!((half.width, half.height), (2, 1));
     assert_eq!(half.pixel(0, 0), [0, 0, 0, 255]);
     assert_eq!(half.pixel(1, 0), [186, 188, 189, 255]);
+}
+
+/// Fills a square of 24 pixels with something that looks different for every `step`.
+fn spin(frame: &mut Frame, x: u32, y: u32, step: u32) -> Rect {
+    for (dx, dy) in (0..24).flat_map(|dy| (0..24).map(move |dx| (dx, dy))) {
+        let is_ink = (dx * 5 + dy * 3 + step * 7) % 11 < 5;
+        set(frame, x + dx, y + dy, if is_ink { BLACK } else { PAPER });
+    }
+    let (width, height) = (24, 24);
+    Rect { x, y, width, height }
+}
+
+/// The time of frame `n` at 30 frames a second.
+fn at(n: u32) -> Instant {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    *START + Duration::from_secs(1) * n / 30
+}
+
+/// Whether some of `places` is in `rect`.
+fn is_in(places: &[Rect], rect: Rect) -> bool {
+    places.iter().any(|place| place.touches(&rect))
+}
+
+#[test]
+fn reads_what_keeps_moving_once_it_rests() {
+    let (mut frame, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
+    let mut screen = Screen::new(at(0));
+    screen.follow(frame.clone(), at(0));
+    let places = screen.take(at(0));
+    assert!(lines.iter().all(|line| is_in(&places, line.rect)));
+    assert_eq!(screen.next(), None);
+
+    let square = spin(&mut frame, 360, 10, 0);
+    for n in 1..90 {
+        spin(&mut frame, square.x, square.y, n);
+        screen.follow(frame.clone(), at(n));
+        assert!(screen.take(at(n)).is_empty(), "frame {n}");
+    }
+    let rested = screen.next().unwrap();
+    assert!(rested < at(89) + Duration::from_millis(300));
+    let places = screen.take(rested);
+    assert!(is_in(&places, square));
+    assert!(!lines.iter().any(|line| is_in(&places, line.rect)));
+    assert_eq!(screen.next(), None);
+}
+
+#[test]
+fn reads_a_change_at_once_while_something_else_moves() {
+    let texts = [["國文의 글", "歷史가 길다"], ["國文의 글", "文化가 길다"]];
+    let mut screen = Screen::new(at(0));
+    for n in 0..90 {
+        let (mut frame, lines) = self::screen(&texts[n as usize / 30 % 2], 60);
+        let square = spin(&mut frame, 360, 90, n);
+        screen.follow(frame, at(n));
+        let places = screen.take(at(n));
+        assert_eq!(is_in(&places, lines[1].rect), n % 30 == 0, "frame {n}");
+        assert_eq!(
+            is_in(&places, lines[0].rect) || is_in(&places, square),
+            n == 0,
+            "frame {n}"
+        );
+    }
+}
+
+#[test]
+fn reads_what_scrolls_in_at_once() {
+    let mut page = frame(400, 1500);
+    let hanja = ["國", "文", "歷", "史", "化", "大", "韓", "民"];
+    for row in 0..36 {
+        let text: String = (0..8)
+            .map(|at| hanja[(row * 3 + at * (row / 8 + 1)) % 8])
+            .collect();
+        write(&mut page, &text, 20, 20 + 40 * row as u32);
+    }
+    let mut screen = Screen::new(at(0));
+    for n in 0..60 {
+        let top = n * 13;
+        let mut frame = page.part(top..top + 300);
+        let square = spin(&mut frame, 360, 10, n);
+        screen.follow(frame, at(n));
+        let places = screen.take(at(n));
+        let bottom = Rect {
+            x: 0,
+            y: 290,
+            width: 300,
+            height: 10,
+        };
+        assert!(is_in(&places, bottom), "frame {n}");
+        assert_eq!(is_in(&places, square), n == 0, "frame {n}");
+    }
+}
+
+#[test]
+fn reads_what_something_ran_over_now_and_then() {
+    let mut screen = Screen::new(at(0));
+    let times = (0..150).filter(|&n| {
+        let mut frame = frame(400, 300);
+        spin(&mut frame, n * 24 % 376, 200, n);
+        screen.follow(frame, at(n));
+        !screen.take(at(n)).is_empty()
+    });
+    // At the start, where the square comes back every half a second, and every half a second behind it.
+    assert!((2..=25).contains(&times.count()));
+}
+
+#[test]
+fn reads_again_what_changed_while_it_was_read() {
+    let (old, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
+    let (new, now) = screen(&["國文의 글", "文化가 길다"], 60);
+    let mut screen = Screen::new(at(0));
+    screen.follow(old.clone(), at(0));
+    screen.take(at(0));
+    screen.follow(new, at(1));
+    screen.take(at(1));
+    assert_eq!(screen.still(&boxes(&lines), &old, at(2)), [lines[0].rect]);
+    screen.add(lines, &old, at(2));
+    assert_eq!(screen.known(), &now[..1]);
+    let places = screen.take(at(30));
+    assert!(is_in(&places, now[1].rect) && !is_in(&places, now[0].rect));
 }

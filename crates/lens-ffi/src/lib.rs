@@ -183,6 +183,24 @@ mod tests {
         let [followed, read] = calls(lens, &bgra, width);
         assert_eq!((followed.last(), read.len()), (Some(all), 0));
 
+        // The first line also replaces the last one, which has no hanja. Only the rows around it are searched.
+        let row = width as usize * 4;
+        let mut changed = bgra.clone();
+        changed.copy_within(8 * row..30 * row, 197 * row);
+        let [followed, read] = calls(lens, &changed, width);
+        assert_eq!(followed.last(), Some(all));
+        let copied = all
+            .iter()
+            .filter(|(y, _)| *y < 30)
+            .map(|(y, hangul)| (y + 189, hangul.clone()));
+        let (mut now, mut expected) = (read.concat(), all.clone());
+        expected.extend(copied);
+        now.sort();
+        expected.sort();
+        assert!(expected.len() > all.len());
+        assert_eq!(now, expected);
+        calls(lens, &bgra, width);
+
         // Scrolled, the words that are still whole move at once.
         let scrolled = &bgra[5 * width as usize * 4..];
         let [followed, _] = calls(lens, scrolled, width);

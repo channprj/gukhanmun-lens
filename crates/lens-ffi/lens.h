@@ -32,6 +32,7 @@ void lens_follow(Lens *_Nonnull lens, const uint8_t *_Nonnull bgra, size_t strid
                  uint32_t scale, LensShow _Nonnull show, void *_Nullable context);
 
 /// Reads the lines of the newest frame that are not known yet and shows them as they are read. Call it from a second
-/// thread after every `lens_follow`; it returns at once when there is nothing to read. False when reading failed, and
+/// thread after every `lens_follow`; it returns at once when there is nothing to read. What keeps moving is read once it
+/// has been still for a moment, and the call waits for that until there is a newer frame. False when reading failed, and
 /// then the text that could not be read stays as it is on the screen.
 bool lens_read(Lens *_Nonnull lens, LensShow _Nonnull show, void *_Nullable context);
