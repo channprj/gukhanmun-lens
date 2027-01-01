@@ -59,7 +59,8 @@ struct Display: Equatable {
         panels[1].ignoresMouseEvents = true
         holder.lens = self
         arrange()
-        panels.forEach { $0.orderFrontRegardless() }
+        // The holder is in front: it can be a step behind the glass, and the glass must not cover the band then.
+        panels.reversed().forEach { $0.orderFrontRegardless() }
     }
 
     /// In screen coordinates, in whole points.
