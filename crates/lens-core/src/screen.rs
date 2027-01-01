@@ -1,5 +1,6 @@
 //! Says where the newest frame has to be read, so that what keeps moving is not read again and again.
 
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
@@ -156,12 +157,19 @@ impl Screen {
         let mut again = Vec::new();
         self.known = follow(known, old, new, distance, is_tinted, &mut again);
         // A line can come to where another stayed that says the same, or that says what the line begins with.
-        let whole = self.known.iter().filter(|reading| reading.is_whole);
-        let whole: Vec<Rect> = whole.map(|reading| reading.rect).collect();
-        let mut places = HashSet::new();
+        let rank = |reading: &Reading, at: usize| (reading.rect.length(), reading.is_whole, Reverse(at));
+        let whole = self
+            .known
+            .iter()
+            .enumerate()
+            .filter(|(_, reading)| reading.is_whole);
+        let whole: Vec<_> = whole
+            .map(|(at, reading)| (reading.rect, rank(reading, at)))
+            .collect();
+        let (mut at, mut places) = (0.., HashSet::new());
         self.known.retain(|reading| {
-            let rank = (reading.rect.length(), reading.is_whole);
-            let is_part = |line: &Rect| line.covers(&reading.rect) && (line.length(), true) > rank;
+            let rank = at.next().map(|at| rank(reading, at));
+            let is_part = |(line, above): &(Rect, _)| line.covers(&reading.rect) && Some(*above) > rank;
             !whole.iter().any(is_part) && places.insert(reading.rect)
         });
 
@@ -282,10 +290,11 @@ impl Screen {
         let mut distances: Vec<Shift> = strips.iter().filter_map(|strip| old.find(*strip, new)).collect();
         distances.sort_unstable_by_key(|distance| (distance.y, distance.x));
         distances.dedup();
-        // What moves by itself can look like something that scrolled, but not in most places.
+        // What moves by itself can look like something that scrolled, but not in most places. A line that grows at its start
+        // pushes the rest aside, and that is no scrolling either.
         let counts = distances.into_iter().map(|distance| (count(distance), distance));
         let most = counts.max_by_key(|(count, _)| *count);
-        most.filter(|(count, _)| *count >= ENOUGH || count * 2 > strips.len())
+        most.filter(|(count, distance)| *count >= ENOUGH || distance.x == 0 && count * 2 > strips.len())
             .map_or(Shift::default(), |(_, distance)| distance)
     }
 
@@ -352,7 +361,8 @@ impl Screen {
     pub fn add(&mut self, readings: Vec<Reading>, frame: &Frame) {
         let mut longer = Vec::new();
         let mut readings = self.now(readings, frame, &mut longer);
-        // A line that left the screen can look like what another one begins with, but is not expected there.
+        // A line that left the screen can look like another, or like what another begins with, but is not expected there.
+        let mut places = HashSet::new();
         readings.retain(|new| {
             let is_expected = |known: &Reading| known.is_open() && known.rect == new.rect;
             let is_part = |known: &Reading| {
@@ -360,7 +370,7 @@ impl Screen {
                     && known.rect.covers(&new.rect)
                     && known.rect.length() >= new.rect.length()
             };
-            self.known.iter().any(is_expected) || !self.known.iter().any(is_part)
+            (self.known.iter().any(is_expected) || !self.known.iter().any(is_part)) && places.insert(new.rect)
         });
         add(&mut self.known, readings);
         self.look_again(&longer);

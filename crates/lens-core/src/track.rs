@@ -2,9 +2,8 @@
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::ops::Range;
 
-use crate::patch::{INK, ink, is_cut};
+use crate::patch::{INK, NEAR, ink, is_cut, near_edges};
 use crate::sight::Sight;
 use crate::tint::recolor;
 use crate::{Frame, Patch, Reading, Rect, Shift};
@@ -76,30 +75,30 @@ pub fn follow(
             true
         });
 
-        // The edge of the frame can cut a line that touches it, and now the rest of the line may be there.
-        let is_more = |line: Range<u32>, was: Range<u32>, all: Range<u32>, shift: i32| {
-            let now = |edge: u32| i64::from(edge) + i64::from(shift);
-            line.start == was.start && now(was.start) > i64::from(all.start)
-                || line.end + 1 >= was.end && now(was.end) < i64::from(all.end)
-        };
+        // The edge of the frame can cut a line that touches it, and now the rest of the line may be there. The edges along
+        // the line cut every word of it. One across it can cut a character where it is blank, and the box begins after that.
         let rect = reading.rect;
-        let is_wider = is_more(
-            rect.x..rect.right(),
-            was.x..was.right(),
-            all.x..all.right(),
-            shift.x,
-        );
-        let is_taller = is_more(
-            rect.y..rect.bottom(),
-            was.y..was.bottom(),
-            all.y..all.bottom(),
-            shift.y,
-        );
-        let (is_longer, is_thicker) = if is_column {
-            (is_taller, is_wider)
-        } else {
-            (is_wider, is_taller)
+        let now = |edge: u32, shift: i32| i64::from(edge) + i64::from(shift);
+        let is_more = [
+            now(was.x, shift.x) > i64::from(all.x),
+            now(was.right(), shift.x) < i64::from(all.right()),
+            now(was.y, shift.y) > i64::from(all.y),
+            now(was.bottom(), shift.y) < i64::from(all.bottom()),
+        ];
+        let was_cut = |edges: [bool; 4]| {
+            edges
+                .into_iter()
+                .zip(is_more)
+                .any(|(is_near, is_more)| is_near && is_more)
         };
+        let (is_longer, is_thicker) = if is_column {
+            let sides = [rect.x == was.x, rect.right() + 1 >= was.right(), false, false];
+            (near_edges(rect, was, NEAR, rect.width / 4), sides)
+        } else {
+            let sides = [false, false, rect.y == was.y, rect.bottom() + 1 >= was.bottom()];
+            (near_edges(rect, was, rect.height / 4, NEAR), sides)
+        };
+        let (is_longer, is_thicker) = (was_cut(is_longer), was_cut(is_thicker));
         if reading.is_whole && is_thicker {
             return None;
         }
@@ -195,7 +194,7 @@ impl Cache {
 /// a slightly different box in every frame. None when the edge may have cut it, because what was read is not all of it then.
 fn key(frame: &Frame, rect: Rect) -> Option<(u64, Rect)> {
     let ink = ink(frame, rect, frame.pixel(rect.x, rect.y), INK)?;
-    if is_cut(ink, frame) {
+    if is_cut(ink, rect, frame) {
         return None;
     }
     let mut hasher = DefaultHasher::new();
