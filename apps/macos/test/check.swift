@@ -285,9 +285,9 @@ func expect(_ is: Bool, _ what: String) {
         x: area.minX, y: screen.frame.maxY - area.maxY, width: area.width, height: area.height)
     (configuration.width, configuration.height) = (Int(area.width) * 2, Int(area.height) * 2)
     configuration.showsCursor = false
-    func look() async throws -> CGImage {
-        try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
-    }
+    configuration.pixelFormat = kCVPixelFormatType_32BGRA
+    configuration.minimumFrameInterval = .zero
+    configuration.queueDepth = 8
     func save(_ name: String) async throws {
         let whole = SCStreamConfiguration()
         let around = (windows(of: app).first?.frame ?? area).insetBy(dx: -10, dy: -10)
@@ -300,19 +300,30 @@ func expect(_ is: Bool, _ what: String) {
         try picture.representation(using: .png, properties: [:])!
             .write(to: URL(fileURLWithPath: "target/check-\(name).png"))
     }
-    /// Seconds until the first and the last change on the screen, once it has been still for a second.
-    func settle(_ name: String) async throws {
-        let start = ContinuousClock.now
-        var (before, first, last) = (try await look().dataProvider!.data! as Data, Duration?.none, Duration.zero)
-        while ContinuousClock.now - start - last < .seconds(1) || (first == nil && ContinuousClock.now - start < .seconds(5)) {
-            let now = try await look().dataProvider!.data! as Data
-            if now != before {
-                last = ContinuousClock.now - start
-                first = first ?? last
-            }
-            before = now
+    /// Tells when the screen changed after `change`, once it has been still for a second.
+    func settle(_ name: String, after change: () async throws -> Void = {}) async throws {
+        var before = Data()
+        let watcher = Watcher { pixels, time in
+            CVPixelBufferLockBaseAddress(pixels, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+            let size = CVPixelBufferGetBytesPerRow(pixels) * CVPixelBufferGetHeight(pixels)
+            let now = CVPixelBufferGetBaseAddress(pixels).map { Data(bytes: $0, count: size) } ?? Data()
+            defer { before = now }
+            return now == before ? nil : time
         }
-        print("\(name): first change \(first.map { "\($0 / .milliseconds(1))" } ?? "none") ms, last \(last / .milliseconds(1)) ms")
+        let stream = SCStream(filter: filter, configuration: configuration, delegate: nil)
+        try stream.addStreamOutput(watcher, type: .screen, sampleHandlerQueue: watcher.queue)
+        try await stream.startCapture()
+        while watcher.queue.sync(execute: { watcher.sights.isEmpty }) { try await Task.sleep(for: .milliseconds(5)) }
+        try await change()
+        let start = CACurrentMediaTime()
+        func changes() -> [Double] { watcher.queue.sync { watcher.sights.filter { $0 > start }.map { ($0 - start) * 1000 } } }
+        while (CACurrentMediaTime() - start) * 1000 < (changes().last.map { $0 + 1000 } ?? 5000) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await stream.stopCapture()
+        let all = changes().map { String(format: "%.0f", $0) }
+        print("\(name): \(all.count) changes, after \((all.prefix(4) + all.dropFirst(4).suffix(1)).joined(separator: ", ")) ms")
         try await save(name)
     }
     /// All of the page with what is over it.
@@ -551,35 +562,34 @@ func expect(_ is: Bool, _ what: String) {
             last = try await still()
         } while last.values != bare!.values
     }
-    try app.run()
     defer {
-        app.terminate()
-        app.waitUntilExit()
+        if app.isRunning {
+            app.terminate()
+            app.waitUntilExit()
+        }
     }
-    try await settle("start")
+    try await settle("start") { try app.run() }
     if mode == "hold" { return try await hold() }
     if mode == "scroll" { return try await scroll() }
     if mode == "drag" { return try await drag() }
 
     for text in ["國家와 民族의 將來", "金氏의 學校 第三學年"] {
-        try await script("document.getElementById('line').textContent = '\(text)'")
-        try await settle("one-line")
+        try await settle("one-line") { try await script("document.getElementById('line').textContent = '\(text)'") }
     }
 
     // A smooth scroll that stops between two points, as a trackpad does.
-    try await script("""
-        let y = 0; const timer = setInterval(() => { scrollTo(0, y += 4.5); if (y > 400) clearInterval(timer) }, 16)
-        """)
-    try await Task.sleep(for: .seconds(0.7))
-    try await save("scrolling")
-    try await settle("scrolled")
-    try await script("scrollTo(0, 0)")
-    try await settle("back")
+    try await settle("scrolled") {
+        _ = try await page.callAsyncJavaScript("""
+            await new Promise((stop) => {
+                let y = 0; const timer = setInterval(() => { scrollTo(0, y += 4.5); if (y > 400) stop(clearInterval(timer)) }, 16)
+            })
+            """, contentWorld: .page)
+    }
+    try await settle("back") { try await script("scrollTo(0, 0)") }
 
     let converter = run("/usr/bin/pgrep", ["-P", "\(app.processIdentifier)"]).trimmingCharacters(in: .whitespacesAndNewlines)
     print("killing gukhanmun \(converter)", run("/bin/kill", ["-KILL", converter]))
-    try await script("document.getElementById('line').textContent = '變換機가 죽은 다음'")
-    try await settle("after-kill")
+    try await settle("after-kill") { try await script("document.getElementById('line').textContent = '變換機가 죽은 다음'") }
     print("app is running: \(app.isRunning)")
 
     let children = run("/usr/bin/pgrep", ["-P", "\(app.processIdentifier)"]).split(separator: "\n").map(String.init)
