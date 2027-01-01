@@ -97,7 +97,8 @@ U0에서 정하고 나머지 단위가 함께 쓴다.
   - Gukhanmun의 `LICENSE`, `NOTICE.md`, 같은 버전의 소스 위치, 외래어 용례의 `ATTRIBUTION.md`
   - Apache-2.0 전문, PP-OCRv6와 Qota-OCR의 출처, 모델을 둘로 나눴다는 사실, Qota-OCR이 밝힌 AI-Hub 출처
   - ONNX Runtime의 `LICENSE`와 `ThirdPartyNotices.txt`
-  - Rust 크레이트의 저작권 표시와 라이선스 전문. Gukhanmun 바이너리에 든 크레이트도 포함한다
+  - Rust 크레이트의 저작권 표시와 라이선스 전문. Gukhanmun 바이너리에 든 크레이트도 포함한다. `experiments/notices.py`가
+    Gukhanmun 소스에서 그 목록을 만든다
   - Gukhanmun의 한자 표에 쓰인 Unihan 자료의 Unicode License V3
 
 ## U6. Windows
@@ -128,13 +129,12 @@ U0에서 정하고 나머지 단위가 함께 쓴다.
 - **하지 않는 것:** 태그로 나뉜 낱말은 조각마다 따로 바꾼다. 탭 제목, 입력란, 선택 목록, 이미지 속 글자, 섀도 DOM은 바꾸지
   않는다.
 - **배포하기 전에:**
-  - 확장 프로그램 폴더에 `LICENSE`, Gukhanmun의 같은 버전 소스 위치, 표준국어대사전의 출처와 CC BY-SA 2.0 KR 링크, 사전을
-    가공했다는 사실을 넣는다. WebAssembly에 든 Rust 크레이트와 Unihan 자료의 고지도 U5와 같이 넣는다.
+  - 올리는 파일에서 `test.mjs`는 빼고 `NOTICE.md`, `THIRD-PARTY.txt`, `vendor/LICENSE`는 꼭 넣는다. Gukhanmun 버전을
+    올리면 `experiments/notices.py`로 `THIRD-PARTY.txt`를 다시 만들고 `NOTICE.md`의 버전과 사전 날짜를 맞춘다.
   - 글을 기기 안에서만 처리하고 스토어의 제한적 사용(Limited Use) 요건을 지킨다는 개인정보처리방침을 공개한다. 스토어에는
     웹사이트 콘텐츠를 다룬다고 신고하고 제한적 사용을 확인한다.
   - 스토어 설명에 Gukhanmun과 별개인 프로젝트라고 적는다.
-  - 아이콘인 Gukhanmun 로고의 저작자, CC BY-SA 4.0 링크, 고친 점을 확장 프로그램 폴더에도 넣는다. 같은 로고를 쓰면 공식
-    확장 프로그램으로 보일 수 있으므로 올리기 전에 Gukhanmun 쪽에 물어본다.
+  - Gukhanmun과 같은 로고를 쓰면 공식 확장 프로그램으로 보일 수 있으므로 올리기 전에 Gukhanmun 쪽에 물어본다.
 
 ## 정해야 할 것
 
