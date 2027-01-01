@@ -1,8 +1,9 @@
 //! Reads every screen in `fixtures/screens/` and compares the result with the text that is really on it.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
 
 use lens_gukhanmun::{Converter, PROGRAM, READINGS};
 use serde_json::{Value, json};
@@ -21,20 +22,12 @@ fn reads_captured_screens() {
     images.sort();
     assert!(images.len() >= 10, "only {} screens", images.len());
 
-    let output = Command::new(env!("CARGO_BIN_EXE_lens-cli"))
-        .arg("read")
-        .args(&images)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let results: Vec<Vec<Value>> = serde_json::Deserializer::from_slice(&output.stdout)
-        .into_iter()
-        .collect::<Result<_, _>>()
-        .unwrap();
+    // A program reads two lines at a time, so three of them finish sooner.
+    let results: Vec<Vec<Value>> = thread::scope(|scope| {
+        let parts = images.chunks(images.len().div_ceil(3));
+        let parts: Vec<_> = parts.map(|part| scope.spawn(|| read(part))).collect();
+        parts.into_iter().flat_map(|part| part.join().unwrap()).collect()
+    });
     assert_eq!(results.len(), images.len());
 
     let mut converter = Converter::new(PROGRAM, READINGS).unwrap();
@@ -63,6 +56,24 @@ fn reads_captured_screens() {
         "{:.2}% of characters are wrong",
         100.0 * error
     );
+}
+
+/// The lines on each of `images`.
+fn read(images: &[PathBuf]) -> Vec<Vec<Value>> {
+    let output = Command::new(env!("CARGO_BIN_EXE_lens-cli"))
+        .arg("read")
+        .args(images)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::Deserializer::from_slice(&output.stdout)
+        .into_iter()
+        .collect::<Result<_, _>>()
+        .unwrap()
 }
 
 /// The characters, without spaces, that a reader would see.
