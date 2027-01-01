@@ -9,7 +9,7 @@
 | | 상태 |
 |---|---|
 | 브라우저 확장 프로그램 | 웹 페이지의 한자를 바꿉니다. Chromium 기반 브라우저를 먼저 지원하며, 아래 방법으로 설치해 쓸 수 있습니다 |
-| 데스크톱 렌즈 | 화면 위에 올려 이미지와 다른 앱의 글자까지 바꿉니다. 글자를 읽고 한글로 바꾸는 부분까지 만들었고 앱은 아직 없습니다 |
+| 데스크톱 렌즈 | 화면 위에 올려 이미지와 다른 앱의 글자까지 바꿉니다. macOS에서 아래 방법으로 직접 빌드해 쓸 수 있습니다. 내려받는 파일은 아직 없습니다 |
 
 - [기술 스택](docs/STACK.md): 무엇을 왜 골랐는지, 측정값과 남은 위험
 - [작업 계획](docs/PLAN.md): 작업 단위, 순서, 단위별 통과 조건
@@ -42,6 +42,25 @@ pnpm build
 
 누르지 않아도 켜려면 모든 사이트에 접근하는 권한이 필요합니다. 글자를 바꾸는 코드는 켠 사이트의 페이지에서만 실행합니다.
 
+## 데스크톱 렌즈
+
+Apple silicon Mac과 macOS 14 이상이 필요합니다. 빌드하려면 [Rust](https://rustup.rs)와 Xcode 명령줄 도구(`xcode-select --install`)도
+있어야 합니다. 아래 명령은 앱을 만들어 응용 프로그램 폴더에 넣고 엽니다.
+
+```sh
+sh apps/macos/install.sh
+```
+
+1. **시스템 설정 > 개인정보 보호 및 보안 > 화면 및 시스템 오디오 녹음**에서 **Gukhanmun Lens**를 켭니다. 화면을 읽으려면 이
+   권한이 있어야 합니다. 읽은 화면은 저장하지도, 밖으로 보내지도 않습니다.
+2. 앱을 다시 열고 국한문이 있는 곳을 드래그합니다. 그 자리의 한자가 한글로 바뀝니다.
+
+클릭과 스크롤은 렌즈 아래의 앱으로 갑니다. 영역을 다시 고르거나 렌즈를 치우거나 끝내려면 메뉴 막대의 아이콘을 누릅니다.
+
+서명 인증서가 없는 Mac에서는 다시 빌드할 때마다 권한도 다시 켜야 합니다.
+
+버전은 `{head}.{연도와 주}.{patch}`이고 `.headver2`에 있습니다. `sh scripts/headver2.sh bump`로 올린 뒤 빌드합니다.
+
 ## 화면 글자 읽기
 
 `lens-cli`는 PNG 그림에서 줄마다 글자와 위치, 한자를 읽은 한글을 찾아 JSON으로 냅니다.
@@ -63,6 +82,14 @@ cargo test -p lens-cli -- --nocapture
 ```sh
 cargo build --release
 /usr/bin/time -l target/release/lens-cli read fixtures/screens/*.png > /dev/null
+```
+
+데스크톱 렌즈는 실제 화면에서 확인합니다. 시험용 페이지를 화면 오른쪽 아래에 띄워 그 위에 렌즈를 놓고, 시간과 메모리와 CPU를
+재고, 화면을 `target/check-*.png`로 남깁니다. 터미널에 화면 녹음 권한이 있어야 합니다.
+
+```sh
+sh apps/macos/build.sh
+swiftc -O apps/macos/test/check.swift -o target/check && target/check
 ```
 
 확장 프로그램은 실제 Chrome에서 확인합니다. 다른 브라우저는 `CHROME`에 실행 파일의 경로를 적습니다.
@@ -90,7 +117,7 @@ AI를 써서 기여할 때는 먼저 [AI 사용 정책](AI_POLICY.md)을 읽어 
 확장 프로그램에 든 것의 출처와 라이선스는 [NOTICE.md](apps/chrome/static/NOTICE.md)에, 다루는 정보는 [개인정보처리방침](PRIVACY.md)에
 있습니다.
 
-확장 프로그램의 아이콘은 [Gukhanmun 로고](https://github.com/dahlia/gukhanmun/tree/main/artwork)입니다. © 2026 Hong Minhee(洪民憙),
+확장 프로그램과 데스크톱 앱의 아이콘은 [Gukhanmun 로고](https://github.com/dahlia/gukhanmun/tree/main/artwork)입니다. © 2026 Hong Minhee(洪民憙),
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). 어두운 도구 막대에서도 보이도록 글자 안쪽을 흰색으로 채우고
 PNG로 바꿨습니다.
 
