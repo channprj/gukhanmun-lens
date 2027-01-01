@@ -1,7 +1,8 @@
 # Screen fixtures
 
-Real captured screens with exact ground truth. `NN-<slug>.png` is what the lens would see (ScreenCaptureKit,
-1 pixel per point, RGB without alpha); `NN-<slug>.txt` is every character visible in it, one line per visual line.
+Real captured screens with exact ground truth. `NN-<slug>.png` is what the lens would see (ScreenCaptureKit, or a
+screenshot of headless Chrome for 14; 1 pixel per point, RGB without alpha); `NN-<slug>.txt` is every character visible
+in it, one line per visual line, and the columns of 14 from right to left.
 
 | File | Category | App / engine | Font, size | Source | License / why free to use |
 |---|---|---|---|---|---|
@@ -18,6 +19,7 @@ Real captured screens with exact ground truth. `NN-<slug>.png` is what the lens 
 | 11-gwanbo-1963-lodging-rule-scan | scan | PDFKit (Quartz), own view, zoom 2.4 | letterpress scan, glyphs about 16 px | [官報 號外, 1963-05-11, p. 1](https://commons.wikimedia.org/wiki/File:%EA%B4%80%EB%B3%B4%28%ED%98%B8%EC%99%B8%29%281963%EB%85%845%EC%9B%9411%EC%9D%BC%29.pdf): 保健社會部令第109號 | Public domain (Commons); ordinance: not protected (art. 7) |
 | 12-gwanbo-1965-tuition-rule-scan | scan | PDFKit (Quartz), own view, zoom 2.6 | letterpress scan on yellowed paper, glyphs about 19 px | [官報 號外, 1965-04-01, p. 1](https://commons.wikimedia.org/wiki/File:%EA%B4%80%EB%B3%B4%28%ED%98%B8%EC%99%B8%29%281965%EB%85%844%EC%9B%941%EC%9D%BC%29.pdf): 文敎部令第161號 | Public domain (Commons); ordinance: not protected (art. 7) |
 | 13-gwanbo-1963-gangwon-ordinance-scan | scan | PDFKit (Quartz), own view, zoom 2.4 | letterpress scan, glyphs about 16 px | [官報 號外, 1963-05-11, p. 1](https://commons.wikimedia.org/wiki/File:%EA%B4%80%EB%B3%B4%28%ED%98%B8%EC%99%B8%29%281963%EB%85%845%EC%9B%9411%EC%9D%BC%29.pdf): 江原道條例 | Public domain (Commons); ordinance: not protected (art. 7) |
+| 14-march-1-declaration-columns | columns | Google Chrome 159 (Chromium), headless | Nanum Myeongjo, 20 px, `writing-mode: vertical-rl` | [columns.html](../columns.html), text of the [3·1 독립 선언서](https://ko.wikisource.org/w/index.php?oldid=459928) (1919) | Public domain: 1919 text, drafter 崔南善 died 1957 |
 
 Count by category: `awk -F'|' '/^\| [0-9]/{print $3}' fixtures/screens/SOURCES.md | sort | uniq -c`
 
@@ -31,6 +33,7 @@ Only what is listed here; the exact CSS is in [capture.swift](../capture.swift).
 - 07: section edit links hidden.
 - 08: per-article buttons and checkboxes hidden, article margins removed, text set to 13 px.
 - 09: text set to 11 px, section edit links hidden.
+- 14: not a page of its own; parts of the text, one paragraph per column.
 - 03, 05: not web pages; the pinned Wikisource wikitext with markup removed, set in a plain text view.
 
 ## Ground truth rules
@@ -51,3 +54,11 @@ Only what is listed here; the exact CSS is in [capture.swift](../capture.swift).
 `swift fixtures/capture.swift [NN ...]` needs screen-recording permission, a 2x display, Google Chrome, the fonts
 above and the network. Wikisource revisions and gazette PDFs are pinned; gukhanmun.org and law.go.kr are live pages
 and may change, so check a recapture against its `.txt` before keeping it.
+
+14 needs only Google Chrome and the font, and opens no window:
+
+```sh
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars \
+  --force-device-scale-factor=1 --window-size=856,764 \
+  --screenshot="$PWD/fixtures/screens/14-march-1-declaration-columns.png" "file://$PWD/fixtures/columns.html"
+```
