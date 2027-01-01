@@ -12,7 +12,7 @@ if (!document.querySelector("gukhanmun-lens-toast:not([inert])")) {
       margin-inline: auto !important;
     }
     .toast {
-      --accent: oklch(0.84 0.078 172);
+      --accent: #d0d0d0;
       --spring: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%,
         1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%,
         0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
@@ -23,10 +23,10 @@ if (!document.querySelector("gukhanmun-lens-toast:not([inert])")) {
       height: 38px;
       padding: 0 15px 0 6px;
       border-radius: 19px;
-      color: #f3f6f5;
+      color: #fffff5ed;
       background:
         radial-gradient(80px circle at var(--x, 50%) var(--y, -60px), rgb(255 255 255 / 0.18), transparent),
-        rgb(12 15 14 / 0.94);
+        rgb(18 18 18 / 0.94);
       backdrop-filter: blur(16px) saturate(1.6);
       box-shadow:
         inset 0 0 0 1px rgb(255 255 255 / 0.12),
@@ -69,7 +69,7 @@ if (!document.querySelector("gukhanmun-lens-toast:not([inert])")) {
       height: 26px;
       margin-right: 9px;
       border-radius: 50%;
-      color: #06281e;
+      color: #121212;
       background: var(--accent);
       font-size: 14px;
       font-weight: 700;
@@ -87,7 +87,7 @@ if (!document.querySelector("gukhanmun-lens-toast:not([inert])")) {
     }
     .text {
       color: transparent;
-      background: linear-gradient(100deg, #f3f6f5 42%, var(--accent) 50%, #f3f6f5 58%) 100% 0 / 300% 100%;
+      background: linear-gradient(100deg, #fffff5ed 42%, #888 50%, #fffff5ed 58%) 100% 0 / 300% 100%;
       background-clip: text;
       line-height: 1.5;
       animation: shine 1.3s 0.66s ease-out backwards;

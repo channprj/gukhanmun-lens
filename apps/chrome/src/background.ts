@@ -15,6 +15,9 @@ async function convert(texts: string[]) {
   return texts.map(await converter);
 }
 
+// Chrome would paint the badge in a color of its own. This gray shows on a light and on a dark toolbar.
+chrome.action.setBadgeBackgroundColor({ color: "#555" });
+
 function show(tabId: number, text: string, title: string) {
   chrome.action.setBadgeText({ tabId, text });
   chrome.action.setTitle({ tabId, title });
