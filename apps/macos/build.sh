@@ -9,6 +9,8 @@ app="target/Gukhanmun Lens.app"
 contents="$app/Contents"
 rm -rf "$app" target/AppIcon.iconset
 mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources" target/AppIcon.iconset
+licenses="$contents/Resources/licenses"
+mkdir -p "$licenses/gukhanmun" "$licenses/models"
 
 swiftc -O -swift-version 6 -target arm64-apple-macosx14.0 \
     -import-objc-header crates/lens-ffi/lens.h apps/macos/*.swift \
@@ -16,7 +18,11 @@ swiftc -O -swift-version 6 -target arm64-apple-macosx14.0 \
     -o "$contents/MacOS/Gukhanmun Lens"
 
 # The cargo build downloads the archive and checks its hash.
-tar -xjf .cache/gukhanmun-aarch64-apple-darwin.tar.bz2 -C "$contents/Helpers" gukhanmun
+gukhanmun=.cache/gukhanmun-aarch64-apple-darwin.tar.bz2
+tar -xjf $gukhanmun -C "$contents/Helpers" gukhanmun
+tar -xjf $gukhanmun -C "$licenses/gukhanmun" LICENSE NOTICE.md
+cp LICENSE "$licenses/"
+cp crates/lens-ocr/coreml/LICENSE crates/lens-ocr/coreml/NOTICE.md "$licenses/models/"
 cp -R crates/lens-gukhanmun/readings.gukfst crates/lens-ocr/coreml/*.mlmodelc "$contents/Resources/"
 
 for size in 16 32 128; do
