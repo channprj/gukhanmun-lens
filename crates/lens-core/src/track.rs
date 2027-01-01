@@ -4,10 +4,24 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::patch::{INK, ink};
+use crate::tint::{looks_same, recolor, tiles};
 use crate::{Frame, Patch, Reading, Rect};
 
-/// The readings whose pixels are still on the screen, at the height where they are now.
+/// The readings whose text is still on the screen, at the height where they are now and in the colors of now.
 pub fn follow(known: Vec<Reading>, old: &Frame, new: &Frame) -> Vec<Reading> {
+    follow_where(known, old, new, |rect| {
+        let is_same = |tile: Rect| looks_same(tile, |y| old.row(tile.x..tile.right(), y), new);
+        rect.bottom() <= new.height && tiles(rect).all(is_same)
+    })
+}
+
+/// Like `follow`, where `is_still` says whether a place shows the same but for its colors.
+pub fn follow_where(
+    known: Vec<Reading>,
+    old: &Frame,
+    new: &Frame,
+    is_still: impl Fn(Rect) -> bool,
+) -> Vec<Reading> {
     if old.width != new.width {
         return Vec::new();
     }
@@ -17,10 +31,13 @@ pub fn follow(known: Vec<Reading>, old: &Frame, new: &Frame) -> Vec<Reading> {
         .filter_map(|reading| {
             let is_at = |shift: i32| is_at(reading.rect, old, new, shift);
             // Most lines move together. The rest stay, like a fixed header, or moved on their own.
-            last = [last, 0]
-                .into_iter()
-                .chain(shifts(new))
-                .find(|&shift| is_at(shift))?;
+            let near = [last, 0].into_iter().find(|&shift| is_at(shift));
+            let is_tinted = near.is_none() && is_still(reading.rect);
+            last = if is_tinted {
+                0
+            } else {
+                near.or_else(|| shifts(new).find(|&shift| is_at(shift)))?
+            };
             // The edge of the frame can cut a line that touches it, and now the rest of the line may be there.
             let touches_edge = reading.rect.y == 0 || reading.rect.bottom() + 1 >= old.height;
             if last != 0 && touches_edge {
@@ -30,7 +47,10 @@ pub fn follow(known: Vec<Reading>, old: &Frame, new: &Frame) -> Vec<Reading> {
                 y: reading.rect.y.checked_add_signed(last)?,
                 ..reading.rect
             };
-            let patches = shift(reading.patches, 0, last);
+            let mut patches = shift(reading.patches, 0, last);
+            if is_tinted {
+                patches.iter_mut().for_each(|patch| recolor(patch, old, new));
+            }
             Some(Reading { rect, patches })
         })
         .collect()

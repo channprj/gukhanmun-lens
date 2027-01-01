@@ -22,7 +22,19 @@ impl Rect {
     }
 
     pub fn touches(&self, other: &Rect) -> bool {
-        self.x < other.right() && other.x < self.right() && self.y < other.bottom() && other.y < self.bottom()
+        self.common(other).is_some()
+    }
+
+    /// What is in both.
+    pub fn common(&self, other: &Rect) -> Option<Rect> {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let (right, bottom) = (self.right().min(other.right()), self.bottom().min(other.bottom()));
+        (x < right && y < bottom).then(|| Rect {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        })
     }
 
     pub fn scaled(self, scale: u32) -> Rect {
@@ -65,13 +77,13 @@ impl Frame {
         self.row(x..x + 1, y)[0]
     }
 
-    /// The part of the frame in `rows`.
-    pub fn part(&self, rows: Range<u32>) -> Frame {
-        let row = self.width as usize * 4;
+    /// The part of the frame in `rect`.
+    pub fn part(&self, rect: Rect) -> Frame {
+        let rows = (rect.y..rect.bottom()).map(|y| self.row(rect.x..rect.right(), y).as_flattened());
         Frame {
-            width: self.width,
-            height: rows.end - rows.start,
-            bgra: self.bgra[rows.start as usize * row..rows.end as usize * row].to_vec(),
+            width: rect.width,
+            height: rect.height,
+            bgra: rows.collect::<Vec<_>>().concat(),
         }
     }
 

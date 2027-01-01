@@ -150,7 +150,12 @@ impl Engine {
         let bottom = places.iter().map(Rect::bottom).max().unwrap_or(0) / scale;
         let mut rows = top.saturating_sub(CONTEXT)..(bottom + CONTEXT).min(small.height);
         loop {
-            let mut found = self.ocr.find(&small.part(rows.clone()))?;
+            let mut found = self.ocr.find(&small.part(Rect {
+                x: 0,
+                y: rows.start,
+                width: small.width,
+                height: rows.end - rows.start,
+            }))?;
             let mut is_cut = false;
             found.retain_mut(|rect| {
                 rect.y += rows.start;

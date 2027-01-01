@@ -233,7 +233,7 @@ fn contrast(a: [u8; 4], b: [u8; 4]) -> u8 {
         .unwrap_or(0)
 }
 
-fn distance(a: [u8; 4], b: [u8; 4]) -> u32 {
+pub fn distance<const N: usize>(a: [u8; N], b: [u8; N]) -> u32 {
     (0..3)
         .map(|channel| u32::from(a[channel].abs_diff(b[channel])))
         .sum()
@@ -260,6 +260,6 @@ fn pixels(frame: &Frame, rect: Rect) -> impl Iterator<Item = &[u8; 4]> {
     (rect.y..rect.bottom()).flat_map(move |y| frame.row(rect.x..rect.right(), y))
 }
 
-fn rgb([blue, green, red, _]: [u8; 4]) -> [u8; 3] {
+pub fn rgb([blue, green, red, _]: [u8; 4]) -> [u8; 3] {
     [red, green, blue]
 }

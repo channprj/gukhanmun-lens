@@ -408,8 +408,13 @@ fn reads_what_scrolls_in_at_once() {
     }
     let mut screen = Screen::new(at(0));
     for n in 0..60 {
-        let top = n * 13;
-        let mut frame = page.part(top..top + 300);
+        let rect = Rect {
+            x: 0,
+            y: n * 13,
+            width: 400,
+            height: 300,
+        };
+        let mut frame = page.part(rect);
         let square = spin(&mut frame, 360, 10, n);
         screen.follow(frame, at(n));
         let places = screen.take(at(n));
@@ -451,4 +456,119 @@ fn reads_again_what_changed_while_it_was_read() {
     assert_eq!(screen.known(), &now[..1]);
     let places = screen.take(at(30));
     assert!(is_in(&places, now[1].rect) && !is_in(&places, now[0].rect));
+}
+
+/// `a` with `share` of `b` over it.
+fn mix(a: [u8; 4], b: [u8; 4], share: f32) -> [u8; 4] {
+    std::array::from_fn(|at| (f32::from(a[at]) * (1.0 - share) + f32::from(b[at]) * share).round() as u8)
+}
+
+/// Every pixel of `frame` changed by `change`, which gets its place in the frame too.
+fn paint(frame: &Frame, change: impl Fn(usize, [u8; 4]) -> [u8; 4]) -> Frame {
+    let pixels = frame.bgra.as_chunks().0.iter().enumerate();
+    Frame {
+        bgra: pixels.flat_map(|(at, pixel)| change(at, *pixel)).collect(),
+        ..*frame
+    }
+}
+
+const BLUE: [u8; 4] = [255, 200, 150, 255];
+
+#[test]
+fn keeps_what_it_read_while_the_colors_change() {
+    let (plain, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
+    let mut screen = Screen::new(at(0));
+    screen.follow(plain.clone(), at(0));
+    screen.take(at(0));
+    screen.add(lines.clone(), &plain, at(0));
+    for n in 1..90 {
+        let share = (n as f32 / 30.0).sin().abs() * 0.7;
+        let frame = paint(&plain, |_, pixel| mix(pixel, BLUE, share));
+        screen.follow(frame, at(n));
+        assert!(screen.take(at(n)).is_empty(), "frame {n}");
+        let [blue, green, red, _] = mix(PAPER, BLUE, share);
+        let paper = [red, green, blue];
+        for (now, line) in screen.known().iter().zip(&lines) {
+            let colors: Vec<_> = now.patches.iter().map(|patch| patch.background).collect();
+            assert_eq!(colors, vec![paper; line.patches.len()], "frame {n}");
+        }
+        assert_eq!(boxes(screen.known()), boxes(&lines), "frame {n}");
+    }
+}
+
+#[test]
+fn adds_a_line_read_before_the_colors_changed() {
+    let (old, lines) = screen(&["國文의 글"], 60);
+    let mut screen = Screen::new(at(0));
+    screen.follow(paint(&old, |_, pixel| mix(pixel, BLUE, 0.3)), at(0));
+    screen.add(lines.clone(), &old, at(0));
+    assert_eq!(boxes(screen.known()), boxes(&lines));
+}
+
+#[test]
+fn forgets_text_that_changed_with_the_colors() {
+    let gray = |value| [value, value, value, 255];
+    let draw = |text: &str| {
+        let mut frame = frame(400, 60);
+        let line = write(&mut frame, text, 20, 20);
+        (frame, line)
+    };
+    let (old, line) = draw("國文의 글");
+    // The edge of a stroke, which covers a quarter of its pixels.
+    let faint = [9, 9, 9, 255];
+    let mut stroke = old.clone();
+    for x in (25..35).filter(|&x| old.pixel(x, 30) == PAPER) {
+        set(&mut stroke, x, 30, faint);
+    }
+    let cases = [
+        (&old, 1),
+        (&stroke, 0),
+        (&draw("文化의 글").0, 0),
+        (&draw("").0, 0),
+    ];
+
+    let red_on_black = ([0, 0, 0, 255], [0, 0, 255, 255]);
+    for (paper, text) in [
+        (PAPER, BLACK),
+        (gray(128), gray(160)),
+        (gray(40), gray(15)),
+        red_on_black,
+    ] {
+        for (at, (new, count)) in cases.iter().enumerate() {
+            for share in [0.0, 0.02, 0.1] {
+                let color = |pixel| match pixel {
+                    PAPER => paper,
+                    BLACK => text,
+                    _ => mix(paper, text, 0.25),
+                };
+                let old = paint(&old, |_, pixel| color(pixel));
+                let new = paint(new, |_, pixel| mix(color(pixel), gray(90), share));
+                let known = follow(vec![reading(&old, &line)], &old, &new);
+                assert_eq!(known.len(), *count, "{at}: {text:?} on {paper:?}, {share}");
+            }
+        }
+    }
+}
+
+#[test]
+fn reads_text_that_slowly_turns_into_other_text() {
+    let (old, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
+    let (new, now) = screen(&["國文의 글", "文化가 길다", "大韓民國"], 60);
+    let mut screen = Screen::new(at(0));
+    screen.follow(old.clone(), at(0));
+    screen.take(at(0));
+    screen.add(lines, &old, at(0));
+    let mut unread = vec![false; now.len()];
+    for n in 1..=150 {
+        let share = (n as f32 / 120.0).min(1.0);
+        let pixels = new.bgra.as_chunks().0;
+        screen.follow(paint(&old, |at, pixel| mix(pixel, pixels[at], share)), at(n));
+        let places = screen.take(at(n));
+        for (unread, line) in unread.iter_mut().zip(&now) {
+            // Any reading before this is of a text that can hardly be seen.
+            *unread |= share > 0.5 && is_in(&places, line.rect);
+        }
+    }
+    assert_eq!(boxes(screen.known()), [now[0].rect]);
+    assert_eq!(unread, [false, true, true]);
 }

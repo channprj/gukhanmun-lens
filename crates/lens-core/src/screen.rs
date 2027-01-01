@@ -4,11 +4,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::patch::{INK, ink};
-use crate::track::{add, follow, is_at, is_same, shifts};
+use crate::tint::{self, TILE, looks_same};
+use crate::track::{add, follow, follow_where, is_at, is_same, shifts};
 use crate::{Frame, Reading, Rect};
 
-/// Small, so that what moves shares few tiles with the text next to it.
-const TILE: u32 = 16;
 /// What changes twice within this time moves, and is read once it has been still for as long. Longer than a step of a
 /// spinner made of characters (80 to 130 ms), and shorter than the blink of a cursor (500 ms).
 const REST: Duration = Duration::from_millis(200);
@@ -37,6 +36,8 @@ pub struct Screen {
 struct Tile {
     rect: Rect,
     is_unread: bool,
+    /// What it looked like when it last changed, if its colors are others now. Compared with that, small steps add up.
+    look: Option<Frame>,
     changed: Instant,
     is_moving: bool,
 }
@@ -69,23 +70,31 @@ impl Screen {
     /// Takes a new frame and keeps what has been read of the last one where it still shows.
     pub fn follow(&mut self, frame: Frame, now: Instant) {
         let old = std::mem::replace(&mut self.frame, Arc::new(frame));
-        let new = &self.frame;
-        self.known = follow(std::mem::take(&mut self.known), &old, new);
+        let known = std::mem::take(&mut self.known);
+        let new = self.frame.clone();
         if (old.width, old.height) != (new.width, new.height) {
-            self.tiles = tiles(new, now);
+            self.known = follow(known, &old, &new);
+            self.tiles = tiles(&new, now);
             self.columns = new.width.div_ceil(TILE) as usize;
             return;
         }
 
         let mut changed = self.changed(&old);
+        self.known = follow_where(known, &old, &new, |rect| {
+            // Only what is in the line counts where a tile holds more.
+            let tiles = changed.iter().map(|&at| &self.tiles[at]);
+            let mut parts = tiles.filter_map(|tile| Some((tile, tile.rect.common(&rect)?)));
+            parts.all(|(tile, part)| tile.looks_same(part, &old, &new))
+        });
         for &at in &changed {
-            self.tiles[at].is_unread = true;
+            let tile = &mut self.tiles[at];
+            (tile.is_unread, tile.look) = (true, None);
         }
         let distance = self.scrolled(&old, &changed);
         if distance != 0 {
             // What scrolled did not move by itself, and can be read at once.
             changed.retain(|&at| {
-                let has_scrolled = has_scrolled(self.tiles[at].rect, &old, new, distance);
+                let has_scrolled = has_scrolled(self.tiles[at].rect, &old, &new, distance);
                 self.tiles[at].is_moving &= !has_scrolled;
                 !has_scrolled
             });
@@ -93,8 +102,8 @@ impl Screen {
         self.note(&changed, now);
     }
 
-    /// The tiles that differ from `old`.
-    fn changed(&self, old: &Frame) -> Vec<usize> {
+    /// The tiles that differ from `old`, except in their colors only.
+    fn changed(&mut self, old: &Frame) -> Vec<usize> {
         let mut changed = vec![false; self.tiles.len()];
         for y in 0..old.height {
             let [old, new] = [old, &self.frame].map(|frame| frame.row(0..frame.width, y));
@@ -106,7 +115,17 @@ impl Screen {
                     .for_each(|(changed, (old, new))| *changed |= old != new);
             }
         }
-        (0..changed.len()).filter(|&at| changed[at]).collect()
+        let differ = (0..changed.len()).filter(|&at| changed[at]);
+        differ
+            .filter(|&at| {
+                let tile = &mut self.tiles[at];
+                let is_tinted = tile.looks_same(tile.rect, old, &self.frame);
+                if is_tinted && tile.look.is_none() {
+                    tile.look = Some(old.part(tile.rect));
+                }
+                !is_tinted
+            })
+            .collect()
     }
 
     /// How far down the screen scrolled what was in the tiles `changed` of `old`, or 0.
@@ -207,6 +226,16 @@ impl Screen {
 }
 
 impl Tile {
+    /// Whether `part` of the tile shows in `new` what it did when the tile last changed, where `old` is the last frame.
+    fn looks_same(&self, part: Rect, old: &Frame, new: &Frame) -> bool {
+        let (x, y) = (self.rect.x, self.rect.y);
+        let row = |at: u32| match &self.look {
+            Some(look) => look.row(part.x - x..part.right() - x, at - y),
+            None => old.row(part.x..part.right(), at),
+        };
+        looks_same(part, row, new)
+    }
+
     fn due(&self, turn: Instant) -> Option<Instant> {
         let due = if self.is_moving {
             turn.max(self.changed + REST)
@@ -218,23 +247,20 @@ impl Tile {
 }
 
 fn tiles(frame: &Frame, now: Instant) -> Vec<Tile> {
-    let starts = |end: u32| (0..end).step_by(TILE as usize);
-    let rects = starts(frame.height).flat_map(|y| {
-        starts(frame.width).map(move |x| Rect {
-            x,
-            y,
-            width: TILE.min(frame.width - x),
-            height: TILE.min(frame.height - y),
-        })
-    });
-    rects
-        .map(|rect| Tile {
-            rect,
-            is_unread: true,
-            changed: now,
-            is_moving: false,
-        })
-        .collect()
+    let all = Rect {
+        x: 0,
+        y: 0,
+        width: frame.width,
+        height: frame.height,
+    };
+    let tile = |rect| Tile {
+        rect,
+        is_unread: true,
+        look: None,
+        changed: now,
+        is_moving: false,
+    };
+    tint::tiles(all).map(tile).collect()
 }
 
 /// The tiles at most `reach` away from `at`, where `count` tiles stand in rows of `columns`.

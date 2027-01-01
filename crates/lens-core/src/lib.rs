@@ -4,6 +4,7 @@ mod patch;
 mod screen;
 #[cfg(test)]
 mod tests;
+mod tint;
 mod track;
 mod types;
 
