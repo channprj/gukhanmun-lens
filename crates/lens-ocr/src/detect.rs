@@ -38,7 +38,8 @@ impl Detector {
                 }
             }
         }
-        Ok(boxes(&map, width, height))
+        let boxes = boxes(&map, width, height).into_iter();
+        Ok(boxes.map(|rect| rect.on_display(frame)).collect())
     }
 }
 

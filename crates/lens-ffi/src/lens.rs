@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use lens_core::{Cache, Frame, Line, Reading, Rect, Screen, patches, unread};
+use lens_core::{Cache, Frame, Picture, Reading, Rect, Screen, patches, unread};
 use lens_gukhanmun::Converter;
 use lens_ocr::{Error, Ocr};
 
@@ -13,20 +13,8 @@ const STEP: usize = 4;
 /// well when the edge cuts it.
 const CONTEXT: u32 = 48;
 
-/// A part of the display.
-pub struct Picture<'a> {
-    /// Rows that are `stride` bytes apart, of which the first `width` pixels count.
-    pub bgra: &'a [u8],
-    pub stride: usize,
-    /// Where on the display the first pixel is.
-    pub origin: [u32; 2],
-    pub width: u32,
-    /// Pixels per point.
-    pub scale: u32,
-}
-
-/// Gets all lines that are known, and where on the display the frame is that they are in.
-type Show<'a> = &'a dyn Fn(&[Reading], [u32; 2]);
+/// Gets all lines that are known.
+type Show<'a> = &'a dyn Fn(&[Reading]);
 
 /// Reads what is under the lens. One thread follows the screen while another reads it.
 pub struct Lens {
@@ -38,8 +26,6 @@ pub struct Lens {
 
 struct State {
     screen: Screen,
-    /// Where on the display the frame is.
-    origin: [u32; 2],
     /// Pixels per point.
     scale: u32,
     /// Frames that differed from the one before.
@@ -59,7 +45,6 @@ impl Lens {
         Ok(Lens {
             state: Mutex::new(State {
                 screen: Screen::new(Instant::now()),
-                origin: [0; 2],
                 scale: 1,
                 count: 0,
             }),
@@ -72,38 +57,22 @@ impl Lens {
         })
     }
 
-    /// `again` shows also what has not changed.
-    pub fn follow(&self, picture: Picture, again: bool, show: Show) {
-        let Picture {
-            bgra,
-            stride,
-            origin,
-            width,
-            scale,
-        } = picture;
-        let rows = || bgra.chunks(stride).map(|row| &row[..width as usize * 4]);
-        let height = rows().len() as u32;
+    /// `scale` is the pixels per point. `again` shows also what has not changed.
+    pub fn follow(&self, picture: Picture, scale: u32, again: bool, show: Show) {
         let mut state = lock(&self.state);
-        if state.origin != origin {
-            (state.screen, state.origin) = (Screen::new(Instant::now()), origin);
+        let now = Instant::now();
+        if state.scale != scale {
+            // Another display.
+            (state.screen, state.scale) = (Screen::new(now), scale);
         }
-        let old = state.screen.frame();
         // The system sends the same frame again when something else on the display changes.
-        let is_same = (old.width, old.height) == (width, height)
-            && rows().eq(old.bgra.chunks_exact(width as usize * 4));
-        if !is_same {
-            let frame = Frame {
-                width,
-                height,
-                bgra: rows().collect::<Vec<_>>().concat(),
-            };
-            state.screen.follow(frame, Instant::now());
-            state.scale = scale;
+        let is_new = state.screen.follow(picture, now);
+        if is_new {
             state.count += 1;
             self.followed.notify_one();
         }
-        if !is_same || again {
-            show(state.screen.known(), state.origin);
+        if is_new || again {
+            show(state.screen.known());
         }
     }
 
@@ -153,11 +122,17 @@ impl Lens {
         let add = |readings| {
             let mut state = lock(&self.state);
             state.screen.add(readings, frame);
-            show(state.screen.known(), state.origin);
+            show(state.screen.known());
         };
         let small = frame.at_1x(scale);
         let (mut seen, mut new) = (Vec::new(), Vec::new());
-        let lines = unread(engine.find(&small, scale, places)?, known);
+        // The engine counts from the top left of the frame.
+        let places: Vec<Rect> = places.iter().map(|place| place.in_frame(frame)).collect();
+        let found = engine.find(&small, scale, &places)?;
+        let lines = unread(
+            found.into_iter().map(|line| line.on_display(frame)).collect(),
+            known,
+        );
         lock(&self.state).screen.expect(&lines, frame);
         for rect in lines {
             match engine.cache.get(frame, rect) {
@@ -172,7 +147,7 @@ impl Lens {
             let mut step = step.to_vec();
             step.retain(|line| lock(&self.state).screen.shows(*line, frame));
             if !step.is_empty() {
-                add(engine.read(frame, &small, scale, &step)?);
+                add(engine.read(frame, step)?);
             }
         }
         Ok(())
@@ -201,8 +176,7 @@ impl Engine {
                 width: small.width,
                 height: rows.end - rows.start,
             }))?;
-            for mut rect in found {
-                rect.y += rows.start;
+            for rect in found {
                 let is_cut = rect.y == rows.start && rows.start > 0
                     || rect.bottom() == rows.end && rows.end < small.height;
                 let line = rect.scaled(scale);
@@ -226,23 +200,11 @@ impl Engine {
         Ok(lines)
     }
 
-    /// Reads the lines of `frame` in `boxes`, where `small` is the frame at one pixel per point.
-    fn read(
-        &mut self,
-        frame: &Frame,
-        small: &Frame,
-        scale: u32,
-        boxes: &[Rect],
-    ) -> Result<Vec<Reading>, Error> {
-        let boxes = boxes.iter().map(|rect| rect.at_1x(scale)).collect();
-        let lines = self.ocr.read_lines(small, boxes)?;
+    /// Reads the lines of `frame` in `boxes`.
+    fn read(&mut self, frame: &Frame, boxes: Vec<Rect>) -> Result<Vec<Reading>, Error> {
+        let lines = self.ocr.read_lines(frame, boxes)?;
         let readings = lines.into_iter().map(|line| {
             let spans = self.converter.spans(&line.text)?;
-            let line = Line {
-                rect: line.rect.scaled(scale),
-                centers: line.centers.iter().map(|x| x * scale as f32).collect(),
-                ..line
-            };
             let reading = Reading {
                 rect: line.rect,
                 patches: patches(frame, &line, &spans),

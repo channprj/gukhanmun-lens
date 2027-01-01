@@ -26,7 +26,7 @@ impl Reader {
         if rect.is_column() {
             // The model knows columns that lie on their side.
             let turned = frame.turned(rect);
-            let all = Rect::of(&turned);
+            let all = turned.rect();
             let seen = self.read_row(&turned, all, charset)?;
             // A single one is a narrow character such as 1, which looks like 一 on its side.
             if seen.len() > 1 {
@@ -85,8 +85,7 @@ fn line(rect: Rect, seen: Vec<Seen>, offset: f32) -> Line {
 fn pieces(frame: &Frame, line: Rect) -> Vec<(Rect, bool)> {
     let limit = MAX_WIDTH as u32 * line.height / HEIGHT as u32;
     let contrast = |x: u32| {
-        let green =
-            (line.y..line.y + line.height).map(|y| frame.bgra[((y * frame.width + x) * 4 + 1) as usize]);
+        let green = (line.y..line.bottom()).map(|y| frame.pixel(x, y)[1]);
         green.clone().max().unwrap_or(0) - green.min().unwrap_or(0)
     };
     let mut pieces = Vec::new();
@@ -124,13 +123,12 @@ fn resample(frame: &Frame, rect: Rect, width: usize, out: &mut [f32]) {
     let stride = out.len() / (3 * HEIGHT);
     for (i, row) in out.chunks_exact_mut(stride).enumerate() {
         let (channel, (y0, y1, fy)) = (i / HEIGHT, rows[i % HEIGHT]);
-        let at = |x: usize, y: usize| {
-            let pixel = (rect.y as usize + y) * frame.width as usize + rect.x as usize + x;
-            f32::from(frame.bgra[pixel * 4 + channel])
+        let [upper, lower] = [y0, y1].map(|y| frame.row(rect.x..rect.right(), rect.y + y as u32));
+        let between = |row: &[[u8; 4]], &(x0, x1, fx): &(usize, usize, f32)| {
+            f32::from(row[x0][channel]) * (1.0 - fx) + f32::from(row[x1][channel]) * fx
         };
-        for (value, &(x0, x1, fx)) in row.iter_mut().zip(&columns) {
-            let top = at(x0, y0) * (1.0 - fx) + at(x1, y0) * fx;
-            let bottom = at(x0, y1) * (1.0 - fx) + at(x1, y1) * fx;
+        for (value, column) in row.iter_mut().zip(&columns) {
+            let (top, bottom) = (between(upper, column), between(lower, column));
             *value = (top * (1.0 - fy) + bottom * fy) / 127.5 - 1.0;
         }
         row[width..].fill(0.0);

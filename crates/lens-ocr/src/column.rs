@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use lens_core::{Frame, Rect};
+use lens_core::Frame;
 
 use crate::Error;
 use crate::marks::{Marks, is_bar, is_hanja};
@@ -52,7 +52,7 @@ impl Reader {
 
         let strip = upright(turned, &cells, marks.size.ceil() as u32);
         let mut again = vec![Vec::new(); cells.len()];
-        for seen in self.read_row(&strip, Rect::of(&strip), charset)? {
+        for seen in self.read_row(&strip, strip.rect(), charset)? {
             if seen.char != ' ' {
                 again[((seen.center / strip.height as f32) as usize).min(cells.len() - 1)].push(seen);
             }
@@ -136,6 +136,8 @@ fn upright(turned: &Frame, cells: &[Cell], side: u32) -> Frame {
         }
     }
     Frame {
+        x: 0,
+        y: 0,
         width: side * cells.len() as u32,
         height: side,
         bgra,

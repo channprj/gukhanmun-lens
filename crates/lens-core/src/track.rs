@@ -3,113 +3,99 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use crate::patch::{INK, ink};
-use crate::tint::{looks_same, recolor, tiles};
+use crate::patch::{INK, ink, is_cut};
+use crate::sight::Sight;
+use crate::tint::recolor;
 use crate::{Frame, Patch, Reading, Rect};
 
 /// The readings whose text is still on the screen, at the height where they are now and in the colors of now. Lines that
-/// could be in more than one place, or that also changed their colors, went `distance` down.
-pub fn follow(known: Vec<Reading>, old: &Frame, new: &Frame, distance: i32) -> Vec<Reading> {
-    follow_where(known, old, new, distance, |rect| {
-        [distance, 0].into_iter().find(|shift| {
-            let y = rect.y.checked_add_signed(*shift);
-            let now = y.map(|y| Rect { y, ..rect });
-            let row = |tile: Rect, y: u32| old.row(tile.x..tile.right(), y.wrapping_add_signed(-shift));
-            now.filter(|now| now.bottom() <= new.height)
-                .is_some_and(|now| tiles(now).all(|tile| looks_same(tile, |y| row(tile, y), new)))
-        })
-    })
-}
-
-/// Like `follow`, where `tinted` says how far down a place went that shows the same but for its colors.
-pub fn follow_where(
+/// could be in more than one place, or that also changed their colors, went `distance` down. `is_tinted` says whether a
+/// place of the new frame shows what was `shift` above it in the old one but for the colors.
+///
+/// A side of the old frame can have cut a line of which there is more now. Its words stay, and its place is added to
+/// `longer`, because it has to be read again.
+pub fn follow(
     known: Vec<Reading>,
-    old: &Frame,
-    new: &Frame,
+    old: Sight,
+    new: Sight,
     distance: i32,
-    tinted: impl Fn(Rect) -> Option<i32>,
+    is_tinted: impl Fn(Rect, i32) -> bool,
+    longer: &mut Vec<Rect>,
 ) -> Vec<Reading> {
-    if old.width != new.width {
-        return Vec::new();
-    }
+    let (was, all) = (old.frame.rect(), new.frame.rect());
+    let across = Rect {
+        y: 0,
+        height: u32::MAX,
+        ..all
+    };
+    let fits = |rect: Rect, shift: i32| rect.down(shift).filter(|now| all.holds(now));
     let mut last = distance;
-    known
-        .into_iter()
-        .filter_map(|reading| {
-            // How far down something went, and whether its colors changed.
-            // Most lines move together. The rest stay, like a fixed header, or moved on their own.
-            let near = |rect: Rect| {
-                let shift = [last, 0].into_iter().find(|&shift| is_at(rect, old, new, shift));
-                let tinted = || tinted(rect).map(|shift| (shift, true));
-                shift.map(|shift| (shift, false)).or_else(tinted)
-            };
-            let anywhere = || {
-                let shift = shifts(new).find(|&shift| is_at(reading.rect, old, new, shift));
-                shift.map(|shift| (shift, false))
-            };
-            let whole = near(reading.rect).or_else(anywhere);
+    let follow = |reading: Reading| {
+        // Where a side of the new frame cuts a line, what was read still holds for the rest. Its top and bottom can cut
+        // the words themselves.
+        let place = reading.rect.common(&across)?;
+        let mut patches = reading.patches;
+        let is_open = patches.is_empty() && !reading.is_whole;
+        patches.retain(|patch| across.holds(&patch.rect));
 
-            let mut shift = whole.map_or(0, |(shift, _)| shift);
-            let mut patches = reading.patches;
-            patches.retain_mut(|patch| {
-                let Some((distance, is_tinted)) = whole.or_else(|| near(patch.rect)) else {
-                    return false;
-                };
-                let before = patch.rect;
-                shift = distance;
-                patch.rect.y = patch.rect.y.wrapping_add_signed(shift);
-                if is_tinted && is_inside(patch.rect, new) {
-                    recolor(patch, before, old, new);
-                }
-                true
-            });
-            if whole.is_none() && patches.is_empty() {
-                return None;
-            }
-            // The edge of the frame can cut a line that touches it, and now the rest of the line may be there.
-            let touches_edge = reading.rect.y == 0 || reading.rect.bottom() + 1 >= old.height;
-            if reading.is_whole && touches_edge && (shift != 0 || old.height != new.height) {
-                return None;
-            }
-            last = shift;
-            let rect = Rect {
-                y: reading.rect.y.checked_add_signed(shift)?,
-                ..reading.rect
+        // How far down something went, and whether its colors changed.
+        // Most lines move together. The rest stay, like a fixed header, or moved on their own.
+        let near = |rect: Rect| {
+            let mut shifts = [last, 0].into_iter();
+            let shift = shifts.find(|&shift| fits(rect, shift).is_some() && old.is_at(rect, new, shift));
+            let is_tinted = |shift: &i32| fits(rect, *shift).is_some_and(|now| is_tinted(now, *shift));
+            let tinted = || Some(([distance, 0].into_iter().find(is_tinted)?, true));
+            shift.map(|shift| (shift, false)).or_else(tinted)
+        };
+        let anywhere = || Some((old.find(place, new)?, false));
+        let whole = near(place).or_else(anywhere);
+
+        let mut shift = whole.map_or(0, |(shift, _)| shift);
+        let mut is_inside = true;
+        patches.retain_mut(|patch| {
+            let Some((distance, is_tinted)) = whole.or_else(|| near(patch.rect)) else {
+                return false;
             };
-            let is_whole = reading.is_whole && whole.is_some();
-            let is_inside = is_inside(rect, new) && patches.iter().all(|patch| is_inside(patch.rect, new));
-            is_inside.then_some(Reading {
-                rect,
-                patches,
-                is_whole,
-            })
+            shift = distance;
+            let before = patch.rect;
+            // A patch is a little larger than its word, and the edge can cut it where the line goes.
+            let Some(now) = fits(before, shift) else {
+                is_inside = false;
+                return false;
+            };
+            patch.rect = now;
+            if is_tinted {
+                recolor(patch, before, old.frame, new.frame);
+            }
+            true
+        });
+
+        // The edge of the frame can cut a line that touches it, and now the rest of the line may be there.
+        let lower = |edge: u32| i64::from(edge) + i64::from(shift);
+        let is_higher = reading.rect.y == was.y && lower(was.y) > i64::from(all.y)
+            || reading.rect.bottom() + 1 >= was.bottom() && lower(was.bottom()) < i64::from(all.bottom());
+        let is_longer = reading.rect.x == was.x && was.x > all.x
+            || reading.rect.right() + 1 >= was.right() && was.right() < all.right();
+        if reading.is_whole && is_higher {
+            return None;
+        }
+        let is_whole = reading.is_whole && whole.is_some();
+        let rect = fits(place, shift).filter(|_| is_inside)?;
+        if is_whole && is_longer {
+            longer.push(rect);
+        }
+        let is_whole = is_whole && !is_longer;
+        if patches.is_empty() && !is_whole && !(is_open && whole.is_some()) {
+            return None;
+        }
+        last = shift;
+        Some(Reading {
+            rect,
+            patches,
+            is_whole,
         })
-        .collect()
-}
-
-/// How far something can move up or down in `frame`, nearest first.
-pub fn shifts(frame: &Frame) -> impl Iterator<Item = i32> {
-    (1..frame.height as i32).flat_map(|distance| [-distance, distance])
-}
-
-/// Whether what `rect` holds in `old` is `shift` lower in `new`.
-pub fn is_at(rect: Rect, old: &Frame, new: &Frame, shift: i32) -> bool {
-    let top = rect.y.checked_add_signed(shift);
-    top.is_some_and(|top| top + rect.height <= new.height && is_same(rect, old, new, top))
-}
-
-pub fn is_same(rect: Rect, old: &Frame, new: &Frame, top: u32) -> bool {
-    let middle = rect.height / 2;
-    // Rows at the edge are blank on most lines. The middle one tells two lines apart at once.
-    (middle..rect.height).chain(0..middle).all(|row| {
-        let columns = rect.x..rect.right();
-        old.row(columns.clone(), rect.y + row) == new.row(columns, top + row)
-    })
-}
-
-/// A patch is a little larger than its word, and the edge can cut it where the line goes.
-fn is_inside(rect: Rect, frame: &Frame) -> bool {
-    rect.y < frame.height && rect.bottom() <= frame.height
+    };
+    known.into_iter().filter_map(follow).collect()
 }
 
 fn shift(mut patches: Vec<Patch>, x: i32, y: i32) -> Vec<Patch> {
@@ -160,7 +146,7 @@ impl Cache {
     pub fn get(&self, frame: &Frame, rect: Rect) -> Option<Reading> {
         let (key, ink) = key(frame, rect)?;
         let patches = shift(self.0.get(&key)?.clone(), ink.x as i32, ink.y as i32);
-        let is_inside = patches.iter().all(|patch| is_inside(patch.rect, frame));
+        let is_inside = patches.iter().all(|patch| frame.rect().holds(&patch.rect));
         is_inside.then_some(Reading {
             rect,
             patches,
@@ -185,7 +171,7 @@ impl Cache {
 /// a slightly different box in every frame. None when the edge may have cut it, because what was read is not all of it then.
 fn key(frame: &Frame, rect: Rect) -> Option<(u64, Rect)> {
     let ink = ink(frame, rect, frame.pixel(rect.x, rect.y), INK)?;
-    if ink.y == 0 || ink.bottom() == frame.height {
+    if is_cut(ink, frame) {
         return None;
     }
     let mut hasher = DefaultHasher::new();

@@ -1,13 +1,14 @@
 //! Says where the newest frame has to be read, so that what keeps moving is not read again and again.
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::patch::{INK, ink};
-use crate::tint::{self, TILE, looks_same};
-use crate::track::{add, follow, follow_where, is_at, is_same, shifts};
-use crate::{Frame, Reading, Rect};
+use crate::sight::{Sight, View};
+use crate::tint::{TILE, is_tinted, looks_same, tiles};
+use crate::track::{add, follow};
+use crate::{Frame, Picture, Reading, Rect};
 
 /// What changes twice within this time moves, and is read once it has been still for as long. Longer than a step of a
 /// spinner made of characters (80 to 130 ms), and shorter than the blink of a cursor (500 ms).
@@ -21,17 +22,22 @@ const PAUSE: Duration = Duration::from_millis(500);
 /// The least time between any two readings. A page that scrolls shows a little more of its next line in every frame.
 const GAP: Duration = Duration::from_millis(100);
 /// Places of the old frame that are looked for in the new one. Some hold what moves by itself or is gone.
-const STRIPS: usize = 8;
+const STRIPS: usize = 32;
+/// So many of them do not go the same way by accident.
+const ENOUGH: usize = 6;
 /// Wide enough for a few characters, so that text is found only where it is.
 const STRIP_WIDTH: u32 = 128;
+/// Frames kept for their memory: one that is being read, and the last one.
+const SPARES: usize = 2;
 
 /// The newest frame, what has been read of it, and where it has yet to be read.
 pub struct Screen {
-    frame: Arc<Frame>,
+    view: View,
+    spares: Vec<View>,
     known: Vec<Reading>,
-    /// Row by row.
+    grid: Grid,
+    /// Those of the grid, row by row.
     tiles: Vec<Tile>,
-    columns: usize,
     /// How far down the screen went since the places to read were taken.
     scrolled: i32,
     /// When anything may be read again, and when what moved may.
@@ -39,7 +45,15 @@ pub struct Screen {
     moving_turn: Instant,
 }
 
+/// The tiles of a frame. They stand on the display, so those of a frame elsewhere are the same.
+#[derive(Clone, Copy)]
+struct Grid {
+    all: Rect,
+    columns: usize,
+}
+
 struct Tile {
+    /// Cut to the frame.
     rect: Rect,
     is_unread: bool,
     /// What it looked like when it last changed, if its colors are others now. Compared with that, small steps add up.
@@ -48,18 +62,25 @@ struct Tile {
     is_moving: bool,
 }
 
+/// What happened to a tile of the newest frame.
+#[derive(Clone, Copy, PartialEq)]
+enum Change {
+    Nothing,
+    /// Only its colors changed.
+    Color,
+    /// What it shows now was not there, or is not known to have been.
+    Other,
+}
+
 impl Screen {
     pub fn new(now: Instant) -> Screen {
-        let frame = Frame {
-            width: 0,
-            height: 0,
-            bgra: Vec::new(),
-        };
+        let view = View::new();
         Screen {
-            frame: Arc::new(frame),
+            grid: Grid::new(view.frame.rect()),
+            view,
+            spares: Vec::new(),
             known: Vec::new(),
             tiles: Vec::new(),
-            columns: 0,
             scrolled: 0,
             turn: now,
             moving_turn: now,
@@ -67,7 +88,7 @@ impl Screen {
     }
 
     pub fn frame(&self) -> &Arc<Frame> {
-        &self.frame
+        &self.view.frame
     }
 
     /// The lines of the newest frame that have been read.
@@ -75,41 +96,65 @@ impl Screen {
         &self.known
     }
 
-    /// Takes a new frame and keeps what has been read of the last one where it still shows.
-    pub fn follow(&mut self, frame: Frame, now: Instant) {
-        let old = std::mem::replace(&mut self.frame, Arc::new(frame));
-        let known = std::mem::take(&mut self.known);
-        let new = self.frame.clone();
-        if (old.width, old.height) != (new.width, new.height) {
-            self.known = follow(known, &old, &new, 0);
-            self.tiles = tiles(&new, now);
-            self.columns = new.width.div_ceil(TILE) as usize;
-            return;
+    /// Takes a new frame and keeps what has been read of the last one where it still shows. False when it is the same.
+    pub fn follow(&mut self, picture: Picture, now: Instant) -> bool {
+        if self.view.shows(picture) {
+            return false;
+        }
+        let view = self.view_of(picture);
+        let last = std::mem::replace(&mut self.view, View::new());
+        let (old, new) = (last.sight(), view.sight());
+        let (was, all) = (old.frame.rect(), new.frame.rect());
+        let (grid, was_unread) = (
+            self.grid,
+            self.tiles.iter().map(|tile| tile.is_unread).collect::<Vec<_>>(),
+        );
+        if was != all {
+            self.move_tiles(all, now);
         }
 
-        let changed = self.changed(&old);
-        let distance = self.distance(&old, &changed);
+        let changed = (0..self.tiles.len()).filter(|&at| {
+            let rect = self.tiles[at].rect;
+            !(was.holds(&rect) && old.is_at(rect, new, 0))
+        });
+        let changed: Vec<usize> = changed.collect();
+        let distance = self.distance(old, new, &changed);
         self.scrolled += distance;
-        // What scrolled did not move by itself, and can be read at once.
+        // What scrolled did not move by itself, and can be read at once. So can what came in over the edge.
         let (mut scrolled, mut moved) = (Vec::new(), Vec::new());
+        let mut changes = vec![Change::Nothing; self.tiles.len()];
         for at in changed {
-            match came_from(self.tiles[at].rect, &old, &new, distance) {
-                Some(top) => scrolled.push((at, top)),
-                None if self.tiles[at].is_tinted(&old, &new) => {}
-                None => moved.push(at),
+            let tile = &mut self.tiles[at];
+            let from = tile.rect.down(-distance).filter(|from| was.holds(from));
+            changes[at] = Change::Other;
+            match from {
+                Some(from) if distance != 0 && old.is_at(from, new, distance) => {
+                    scrolled.push((at, Some(from)))
+                }
+                Some(_) if was.holds(&tile.rect) => {
+                    if tile.is_tinted(old, new) {
+                        changes[at] = Change::Color;
+                    } else {
+                        moved.push(at);
+                    }
+                }
+                _ => scrolled.push((at, None)),
             }
         }
 
+        let known = std::mem::take(&mut self.known);
         let lines: Vec<Rect> = known.iter().map(|reading| reading.rect).collect();
-        self.known = follow_where(known, &old, &new, distance, |rect| {
+        let is_tinted = |rect: Rect, shift: i32| {
             // Only what is in the line counts where a tile holds more.
-            let changed = scrolled.iter().map(|(at, _)| at).chain(&moved);
-            let tiles = changed.map(|&at| &self.tiles[at]);
-            let mut parts = tiles.filter_map(|tile| Some((tile, tile.rect.common(&rect)?)));
-            parts
-                .all(|(tile, part)| tile.looks_same(part, &old, &new))
-                .then_some(0)
-        });
+            shift == 0
+                && self.grid.touching(rect).all(|at| {
+                    let part = self.tiles[at].rect.common(&rect);
+                    changes[at] != Change::Other
+                        || part.is_none_or(|part| self.tiles[at].looks_same(part, old.frame, new.frame))
+                })
+        };
+        let mut again = Vec::new();
+        self.known = follow(known, old, new, distance, is_tinted, &mut again);
         // A line can come to where another stayed that says the same, or that says what the line begins with.
         let whole = self.known.iter().filter(|reading| reading.is_whole);
         let whole: Vec<Rect> = whole.map(|reading| reading.rect).collect();
@@ -120,94 +165,143 @@ impl Screen {
             !whole.iter().any(is_part) && places.insert(reading.rect)
         });
 
-        let was_unread: Vec<bool> = self.tiles.iter().map(|tile| tile.is_unread).collect();
-        for (at, top) in scrolled {
+        for (at, from) in scrolled {
             let tile = &mut self.tiles[at];
             (tile.look, tile.is_moving) = (None, false);
             // What was read before it scrolled does not have to be searched again.
-            tile.is_unread = top.is_none_or(|top| {
-                let rows = top / TILE..(top + tile.rect.height).div_ceil(TILE);
-                let mut from = rows.map(|row| row as usize * self.columns + at % self.columns);
-                from.any(|at| was_unread[at])
-            });
+            tile.is_unread = from.is_none_or(|from| grid.touching(from).any(|at| was_unread[at]));
         }
         for &at in &moved {
             let tile = &mut self.tiles[at];
             (tile.is_unread, tile.look) = (true, None);
         }
-        self.look_for_lost(lines, &old, distance);
+        again.extend(self.lost(&lines, old, new, distance));
+        self.look_again(&again);
         self.note(&moved, now);
+
+        self.view = view;
+        self.spares.push(last);
+        if self.spares.len() > SPARES {
+            self.spares.remove(0);
+        }
+        true
     }
 
-    /// Has the `lines` of `old` read again that are still on the screen, in place or `distance` lower, but not known there
-    /// any more. The edge may have cut one, and another may have left its place to one that says the same. Where the edge
-    /// cuts half of a line, it cuts its text too.
-    fn look_for_lost(&mut self, lines: Vec<Rect>, old: &Frame, distance: i32) {
-        let new = self.frame.clone();
-        for line in lines {
-            for shift in [0, distance] {
-                let y = line.y.saturating_add_signed(shift);
-                let bottom = line.bottom().saturating_add_signed(shift).min(new.height);
-                let Some(height) = bottom.checked_sub(y).filter(|height| height * 2 > line.height) else {
-                    continue;
-                };
-                let now = Rect { y, height, ..line };
-                let y = y.wrapping_add_signed(-shift);
-                let is_known = self.known.iter().any(|reading| reading.rect == now);
-                if !is_known && is_same(Rect { y, ..now }, old, &new, now.y) {
-                    self.look_again(now);
-                }
+    /// The picture, in the memory of an older frame where there is one that nobody holds.
+    fn view_of(&mut self, picture: Picture) -> View {
+        let is_taken = |spare: &mut View| spare.copy(picture).is_some();
+        match self.spares.iter_mut().position(is_taken) {
+            Some(at) => self.spares.remove(at),
+            None => {
+                let mut view = View::new();
+                view.copy(picture);
+                view
             }
         }
     }
 
-    fn look_again(&mut self, place: Rect) {
-        let tiles = self.tiles.iter_mut();
-        tiles
-            .filter(|tile| tile.rect.touches(&place))
-            .for_each(|tile| tile.is_unread = true);
+    /// Makes the tiles those of a frame in `all`. One that shows nothing more than before stays what it was.
+    fn move_tiles(&mut self, all: Rect, now: Instant) {
+        let grid = Grid::new(all);
+        let tile = |rect: Rect| {
+            let last = self.grid.touching(rect).next();
+            let last = last
+                .map(|at| &mut self.tiles[at])
+                .filter(|last| last.rect.holds(&rect));
+            last.map_or(
+                Tile {
+                    rect,
+                    is_unread: true,
+                    look: None,
+                    changed: now,
+                    is_moving: false,
+                },
+                |last| Tile {
+                    rect,
+                    look: last.look.take(),
+                    ..*last
+                },
+            )
+        };
+        self.tiles = tiles(all).map(tile).collect();
+        self.grid = grid;
     }
 
-    /// The tiles that differ from `old`.
-    fn changed(&self, old: &Frame) -> Vec<usize> {
-        let mut changed = vec![false; self.tiles.len()];
-        for y in 0..old.height {
-            let [old, new] = [old, &self.frame].map(|frame| frame.row(0..frame.width, y));
-            // Most rows are the same, and a whole row takes little time.
-            if old != new {
-                let row = changed.iter_mut().skip((y / TILE) as usize * self.columns);
-                let [old, new] = [old, new].map(|row| row.chunks(TILE as usize));
-                row.zip(old.zip(new))
-                    .for_each(|(changed, (old, new))| *changed |= old != new);
-            }
+    /// The places in `new` of the `lines` of `old` that still show, where they were or `distance` lower, but are not
+    /// known there any more. The edge may have cut one, and another may have left its place to one that says the same.
+    /// Where the edge cuts half of a line, it cuts its text too.
+    fn lost(&self, lines: &[Rect], old: Sight, new: Sight, distance: i32) -> Vec<Rect> {
+        let (was, all) = (old.frame.rect(), new.frame.rect());
+        let places = lines.iter().flat_map(|line| {
+            [0, distance].into_iter().filter_map(move |shift| {
+                let [y, bottom] = [line.y, line.bottom()].map(|y| y.saturating_add_signed(shift));
+                let height = bottom - y;
+                let now = Rect { y, height, ..*line }.common(&all)?;
+                let from = now.down(-shift)?;
+                let is_lost = from.height * 2 > line.height
+                    && was.holds(&from)
+                    && !self.known.iter().any(|reading| reading.rect == now)
+                    && old.is_at(from, new, shift);
+                is_lost.then_some(now)
+            })
+        });
+        places.collect()
+    }
+
+    fn look_again(&mut self, places: &[Rect]) {
+        for at in places.iter().flat_map(|place| self.grid.touching(*place)) {
+            self.tiles[at].is_unread = true;
         }
-        (0..changed.len()).filter(|&at| changed[at]).collect()
     }
 
     /// How far down the screen scrolled what was in the tiles `changed` of `old`, or 0.
-    fn distance(&self, old: &Frame, changed: &[usize]) -> i32 {
-        let strips = changed.iter().step_by(changed.len() / STRIPS + 1).map(|&at| {
-            let rect = self.tiles[at].rect;
-            let width = STRIP_WIDTH.min(old.width - rect.x);
-            Rect { width, ..rect }
-        });
+    fn distance(&self, old: Sight, new: Sight, changed: &[usize]) -> i32 {
+        let all = old.frame.rect();
+        let tiles = changed.iter().map(|&at| self.tiles[at].rect);
         // A blank strip is everywhere.
-        let strips = strips.filter(|strip| ink(old, *strip, old.pixel(strip.x, strip.y), INK).is_some());
-        let mut distances: Vec<Option<i32>> = strips
-            .map(|strip| shifts(old).find(|&shift| is_at(strip, old, &self.frame, shift)))
+        let inked: Vec<Rect> = tiles
+            .filter(|tile| all.holds(tile) && !old.is_plain(*tile))
             .collect();
+        let strips = inked.iter().step_by(inked.len() / STRIPS + 1);
+        let strips: Vec<Rect> = strips
+            .filter_map(|tile| {
+                Rect {
+                    width: STRIP_WIDTH,
+                    ..*tile
+                }
+                .common(&all)?
+                .common(&Rect {
+                    y: 0,
+                    height: u32::MAX,
+                    ..new.frame.rect()
+                })
+            })
+            .collect();
+        let count = |distance: i32| {
+            let is_there = |strip: &&Rect| {
+                let now = strip.down(distance);
+                now.is_some_and(|now| new.frame.rect().holds(&now)) && old.is_at(**strip, new, distance)
+            };
+            strips.iter().filter(is_there).count()
+        };
+        let mut distances: Vec<i32> = strips.iter().filter_map(|strip| old.find(*strip, new)).collect();
         distances.sort_unstable();
+        distances.dedup();
         // What moves by itself can look like something that scrolled, but not in most places.
-        let most = distances.get(distances.len() / 2).copied().flatten();
-        let count = distances.iter().filter(|&&distance| distance == most).count();
-        most.filter(|_| count * 2 > distances.len()).unwrap_or(0)
+        let most = distances
+            .into_iter()
+            .map(|distance| (count(distance), distance))
+            .max();
+        most.filter(|(count, _)| *count >= ENOUGH || count * 2 > strips.len())
+            .map_or(0, |(_, distance)| distance)
     }
 
     /// Notes that the tiles `changed` did so now, and which of them move.
     fn note(&mut self, changed: &[usize], now: Instant) {
-        let (columns, count) = (self.columns, self.tiles.len());
-        let is_recent = |at: usize| now < self.tiles[at].changed + REST;
-        let is_again = |&at: &usize| around(at, 1, columns, count).any(is_recent);
+        let (columns, count) = (self.grid.columns, self.tiles.len());
+        let around = |at: usize, reach: usize| around(at, reach, columns, count);
+        let recent: Vec<bool> = self.tiles.iter().map(|tile| now < tile.changed + REST).collect();
+        let is_again = |&at: &usize| around(at, 1).any(|near| recent[near].contains(&true));
         let mut moving: Vec<usize> = changed.iter().copied().filter(is_again).collect();
 
         let mut is_new = vec![false; count];
@@ -215,18 +309,29 @@ impl Screen {
             is_new[at] = true;
             (self.tiles[at].changed, self.tiles[at].is_moving) = (now, false);
         }
+        let is_changed = is_new.clone();
         // All that changed in one piece moves when a part of it does.
         while let Some(at) = moving.pop() {
             if std::mem::take(&mut is_new[at]) {
                 self.tiles[at].is_moving = true;
-                moving.extend(around(at, 1, columns, count));
-                for near in around(at, REACH, columns, count) {
-                    if self.tiles[near].is_moving {
-                        self.tiles[near].changed = now;
-                    }
+                moving.extend(around(at, 1).flatten().filter(|near| is_new[*near]));
+                // Only from the rim of the piece is anything else in reach.
+                if around(at, 1).all(|near| !is_changed[near].contains(&false)) {
+                    continue;
+                }
+                for near in around(at, REACH) {
+                    let moving = self.tiles[near].iter_mut().filter(|tile| tile.is_moving);
+                    moving.for_each(|tile| tile.changed = now);
                 }
             }
         }
+    }
+
+    /// What the newest frame still shows of `readings`, which come from `frame`.
+    fn now(&self, readings: Vec<Reading>, frame: &Frame, longer: &mut Vec<Rect>) -> Vec<Reading> {
+        let (old, new) = (Sight::bare(frame), self.view.sight());
+        let is_tinted = |rect: Rect, shift: i32| is_tinted(rect, frame, new.frame, shift);
+        follow(readings, old, new, self.scrolled, is_tinted, longer)
     }
 
     /// Notes the `lines` of `frame` that are going to be read, to know where they are by then.
@@ -236,21 +341,24 @@ impl Screen {
             patches: Vec::new(),
             is_whole: false,
         });
-        let open = follow(open.collect(), frame, &self.frame, self.scrolled);
+        let open = self.now(open.collect(), frame, &mut Vec::new());
         self.known.extend(open);
-        self.look_for_lost(lines.to_vec(), frame, self.scrolled);
+        let lost = self.lost(lines, Sight::bare(frame), self.view.sight(), self.scrolled);
+        self.look_again(&lost);
     }
 
     /// Has the lines read again that were expected and are still on the screen, but whose reading was not for what they
     /// look like now.
     pub fn finish(&mut self) {
-        let open: Vec<Reading> = self.known.extract_if(.., |reading| reading.is_open()).collect();
-        open.iter().for_each(|reading| self.look_again(reading.rect));
+        let open = self.known.extract_if(.., |reading| reading.is_open());
+        let open: Vec<Rect> = open.map(|reading| reading.rect).collect();
+        self.look_again(&open);
     }
 
     /// Adds lines read from `frame`, which may be older than the newest one.
     pub fn add(&mut self, readings: Vec<Reading>, frame: &Frame) {
-        let mut readings = follow(readings, frame, &self.frame, self.scrolled);
+        let mut longer = Vec::new();
+        let mut readings = self.now(readings, frame, &mut longer);
         // A line that left the screen can look like what another one begins with, but is not expected there.
         readings.retain(|new| {
             let is_expected = |known: &Reading| known.is_open() && known.rect == new.rect;
@@ -262,6 +370,7 @@ impl Screen {
             self.known.iter().any(is_expected) || !self.known.iter().any(is_part)
         });
         add(&mut self.known, readings);
+        self.look_again(&longer);
     }
 
     /// Whether some of what `line` holds in `frame` is still on the newest one. Only one end of it may move, as with a
@@ -273,7 +382,7 @@ impl Screen {
             patches: Vec::new(),
             is_whole: true,
         });
-        !follow(halves.into(), frame, &self.frame, self.scrolled).is_empty()
+        !self.now(halves.into(), frame, &mut Vec::new()).is_empty()
     }
 
     /// Has `places` read again, after a while.
@@ -285,21 +394,29 @@ impl Screen {
         }
     }
 
-    /// The places to read now. They count as read from here on.
+    /// The places to read now, from the top down. They count as read from here on.
     pub fn take(&mut self, now: Instant) -> Vec<Rect> {
         self.scrolled = 0;
         let (turn, moving_turn) = (self.turn, self.moving_turn);
-        let tiles = self.tiles.iter_mut();
-        let due = tiles.filter(|tile| tile.due(turn, moving_turn).is_some_and(|due| due <= now));
-        due.map(|tile| {
+        let mut places: Vec<Rect> = Vec::new();
+        for tile in &mut self.tiles {
+            if tile.due(turn, moving_turn).is_none_or(|due| due > now) {
+                continue;
+            }
             tile.is_unread = false;
             self.turn = now + GAP;
             if std::mem::take(&mut tile.is_moving) {
                 self.moving_turn = now + PAUSE;
             }
-            tile.rect
-        })
-        .collect()
+            // Tiles side by side are one place, since there can be tens of thousands.
+            match places.last_mut() {
+                Some(last) if (last.y, last.right()) == (tile.rect.y, tile.rect.x) => {
+                    last.width += tile.rect.width
+                }
+                _ => places.push(tile.rect),
+            }
+        }
+        places
     }
 
     /// When there is a place to read, if nothing changes until then.
@@ -309,24 +426,47 @@ impl Screen {
     }
 }
 
+impl Grid {
+    fn new(all: Rect) -> Grid {
+        let columns = all.right().div_ceil(TILE) - all.x / TILE;
+        Grid {
+            all,
+            columns: columns as usize,
+        }
+    }
+
+    /// The tiles that hold some of `place`.
+    fn touching(self, place: Rect) -> impl Iterator<Item = usize> {
+        let (left, top) = (self.all.x / TILE, self.all.y / TILE);
+        let near = |from: u32, to: u32, start: u32| {
+            (from / TILE - start) as usize..(to.div_ceil(TILE) - start) as usize
+        };
+        place.common(&self.all).into_iter().flat_map(move |place| {
+            let columns = near(place.x, place.right(), left);
+            near(place.y, place.bottom(), top)
+                .flat_map(move |row| columns.clone().map(move |column| row * self.columns + column))
+        })
+    }
+}
+
 impl Tile {
     /// Whether only the colors of the tile changed.
-    fn is_tinted(&mut self, old: &Frame, new: &Frame) -> bool {
-        let is_tinted = self.looks_same(self.rect, old, new);
+    fn is_tinted(&mut self, old: Sight, new: Sight) -> bool {
+        // One color turns into another, and there is nothing else to see.
+        if self.look.is_none() && old.is_plain(self.rect) && new.is_plain(self.rect) {
+            return true;
+        }
+        let is_tinted = self.looks_same(self.rect, old.frame, new.frame);
         if is_tinted && self.look.is_none() {
-            self.look = Some(old.part(self.rect));
+            self.look = Some(old.frame.part(self.rect));
         }
         is_tinted
     }
 
     /// Whether `part` of the tile shows in `new` what it did when the tile last changed, where `old` is the last frame.
     fn looks_same(&self, part: Rect, old: &Frame, new: &Frame) -> bool {
-        let (x, y) = (self.rect.x, self.rect.y);
-        let row = |at: u32| match &self.look {
-            Some(look) => look.row(part.x - x..part.right() - x, at - y),
-            None => old.row(part.x..part.right(), at),
-        };
-        looks_same(part, row, new)
+        let old = self.look.as_ref().unwrap_or(old);
+        looks_same(part, old, new, 0)
     }
 
     fn due(&self, turn: Instant, moving_turn: Instant) -> Option<Instant> {
@@ -339,35 +479,9 @@ impl Tile {
     }
 }
 
-fn tiles(frame: &Frame, now: Instant) -> Vec<Tile> {
-    let all = Rect {
-        x: 0,
-        y: 0,
-        width: frame.width,
-        height: frame.height,
-    };
-    let tile = |rect| Tile {
-        rect,
-        is_unread: true,
-        look: None,
-        changed: now,
-        is_moving: false,
-    };
-    tint::tiles(all).map(tile).collect()
-}
-
-/// The tiles at most `reach` away from `at`, where `count` tiles stand in rows of `columns`.
-fn around(at: usize, reach: usize, columns: usize, count: usize) -> impl Iterator<Item = usize> {
+/// The tiles at most `reach` away from `at`, row by row, where `count` tiles stand in rows of `columns`.
+fn around(at: usize, reach: usize, columns: usize, count: usize) -> impl Iterator<Item = Range<usize>> {
     let near = move |at: usize, end: usize| at.saturating_sub(reach)..(at + reach + 1).min(end);
-    near(at / columns, count / columns)
-        .flat_map(move |y| near(at % columns, columns).map(move |x| y * columns + x))
-}
-
-/// The top in `old` of what `rect` shows, when it scrolled by `distance`. `Some(None)` when it came in over the edge.
-fn came_from(rect: Rect, old: &Frame, new: &Frame, distance: i32) -> Option<Option<u32>> {
-    let top = rect.y.checked_add_signed(-distance);
-    match top.filter(|top| top + rect.height <= old.height) {
-        Some(top) => is_same(rect, new, old, top).then_some(Some(top)),
-        None => Some(None),
-    }
+    let Range { start, end } = near(at % columns, columns);
+    near(at / columns, count / columns).map(move |row| row * columns + start..row * columns + end)
 }
