@@ -238,6 +238,25 @@ fn keeps_the_color_behind_each_word() {
 }
 
 #[test]
+fn finds_the_colors_of_text_on_a_picture() {
+    let mut frame = frame(400, 60);
+    let text = "國文과 文化";
+    let line = write(&mut frame, text, 20, 20);
+    // No color of the picture is as common as that of the text.
+    for (x, y) in (0..60).flat_map(|y| (0..400).map(move |x| (x, y))) {
+        if frame.pixel(x, y) == PAPER {
+            set(&mut frame, x, y, [(x / 2) as u8, 255 - 3 * y as u8, 250, 255]);
+        }
+    }
+    let patches = patches(&frame, &line, &spans(text));
+    assert_eq!(patches.len(), 2);
+    for patch in patches {
+        assert_eq!(patch.foreground, [BLACK[2], BLACK[1], BLACK[0]]);
+        assert!(patch.background[0] > 200);
+    }
+}
+
+#[test]
 fn takes_no_half_wide_bracket_for_a_character() {
     let text: Vec<char> = "「國文」『文化』".chars().collect();
     let line = Line {
@@ -268,6 +287,12 @@ fn leaves_what_it_should_not_change() {
     assert_eq!(count("한한한(李琮根)과 國文", 20, 20), 1);
     assert_eq!(count("한한 한한（國文 文化）", 20, 20), 0);
     assert_eq!(count("우리말(國文)", 20, 20), 1);
+    // A menu button, and text that looks like one.
+    assert_eq!(count("三", 20, 20), 0);
+    assert_eq!(count("三 차림표", 20, 20), 0);
+    assert_eq!(count("第三", 20, 20), 1);
+    assert_eq!(count("우리 三", 20, 20), 1);
+    assert_eq!(count("日", 20, 20), 1);
 }
 
 #[test]

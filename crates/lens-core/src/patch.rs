@@ -34,6 +34,19 @@ pub fn patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
     patches
 }
 
+/// Whether the word is likely a picture on a button, alone or before its name. A menu button reads as 三 and a folder as
+/// 日, as surely as text does.
+fn is_icon(text: &[char], chars: &Range<usize>, ink: Rect) -> bool {
+    *chars == (0..1)
+        && text.get(1).is_none_or(|c| c.is_whitespace())
+        && match text[0] {
+            '一' | '二' | '三' | '口' | '曰' | '田' | '回' | '呂' | '品' | '全' | '曲' => true,
+            // As text these are narrow, and stand alone where a table asks for a date.
+            '日' | '目' => ink.width >= ink.height,
+            _ => false,
+        }
+}
+
 /// The usual distance between two characters of the line, without spaces. Punctuation can be half as wide.
 pub fn pitch(text: &[char], line: &Line) -> f32 {
     let mut distances: Vec<f32> = (1..text.len())
@@ -81,6 +94,8 @@ fn gap(frame: &Frame, line: &Line, text: &[char], pitch: f32, chars: &Range<usiz
     let center = line.centers[center];
     let neighbor = neighbor.filter(|&at| text.get(at).is_some_and(|c| !c.is_whitespace()));
     let guess = match neighbor {
+        // After a narrow mark such as “ the middle lies inside the word.
+        Some(neighbor) if side < 0 => (center - pitch * 0.45).min((center + line.centers[neighbor]) / 2.0),
         Some(neighbor) => (center + line.centers[neighbor]) / 2.0,
         // The centers are a few pixels off. In a space, too far is better than too close.
         None => center + side as f32 * pitch * 0.65,
@@ -136,6 +151,14 @@ fn patch(
         .clone()
         .flat_map(row)
         .max_by_key(|pixel| distance(**pixel, background))?;
+    // On a picture the most common color can be that of the text. The columns beside the word are blank.
+    let edges = [left, right].map(|x| usual(frame, Rect { x, width: 1, ..rect }));
+    let is_swapped = |edge: &[u8; 4]| distance(*edge, foreground) < distance(*edge, background);
+    let (foreground, background) = if edges.iter().all(is_swapped) {
+        (background, edges[0])
+    } else {
+        (foreground, background)
+    };
     // On old paper the stains are not text.
     let ink = INK.max(contrast(foreground, background) / 4);
 
@@ -152,6 +175,9 @@ fn patch(
         ..inside
     };
     let ink = self::ink(frame, inside, background, ink)?;
+    if is_icon(text, &span.chars, ink) {
+        return None;
+    }
     // The edge of the frame cuts this text, so what was read is not what it says.
     if ink.x == 0 || ink.y == 0 || ink.right() == frame.width || ink.bottom() == frame.height {
         return None;
