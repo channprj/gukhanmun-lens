@@ -53,9 +53,24 @@ sh apps/macos/install.sh
 
 1. **시스템 설정 > 개인정보 보호 및 보안 > 화면 및 시스템 오디오 녹음**에서 **Gukhanmun Lens**를 켭니다. 화면을 읽으려면 이
    권한이 있어야 합니다. 읽은 화면은 저장하지도, 밖으로 보내지도 않습니다.
-2. 앱을 다시 열고 국한문이 있는 곳을 드래그합니다. 그 자리의 한자가 한글로 바뀝니다.
+2. 앱을 다시 열고 국한문이 있는 곳을 드래그합니다. 그 자리에 렌즈가 놓이고 한자가 한글로 바뀝니다.
 
-클릭과 스크롤은 렌즈 아래의 앱으로 갑니다. 영역을 다시 고르거나 렌즈를 치우거나 끝내려면 메뉴 막대의 아이콘을 누릅니다.
+렌즈는 이렇게 씁니다.
+
+- **옮기기:** 렌즈 위의 머리줄을 드래그합니다.
+- **크기 바꾸기:** 테두리나 모서리를 드래그합니다. 마우스를 올리면 테두리 색이 바뀝니다.
+- **끄기:** 머리줄의 X를 누릅니다. 앱은 메뉴 막대에 남아 있고, 다시 켜면 마지막 자리에 놓입니다. 앱까지 끝내려면 메뉴
+  막대의 아이콘에서 **끝내기**를 고릅니다.
+- **클릭과 스크롤**은 렌즈 아래의 앱으로 갑니다.
+
+| 단축키 | 하는 일 |
+|---|---|
+| `⌃⌥H` | 렌즈 켜고 끄기 |
+| `⌃⌥A` | 영역 새로 고르기 |
+
+단축키는 다른 앱을 쓰는 중에도 듣습니다. 머리줄의 톱니바퀴나 메뉴 막대의 **설정…**에서 바꾸거나 지울 수 있습니다.
+
+세로로 쓴 글은 바꾸지 않습니다.
 
 서명 인증서가 없는 Mac에서는 다시 빌드할 때마다 권한도 다시 켜야 합니다.
 
@@ -89,7 +104,21 @@ cargo build --release
 
 ```sh
 sh apps/macos/build.sh
-swiftc -O apps/macos/test/check.swift -o target/check && target/check
+swiftc -O apps/macos/test/check.swift -o target/check
+target/check read
+```
+
+`target/check scroll`은 페이지를 저절로 스크롤하면서 렌즈가 화면보다 얼마나 늦는지, 한글이 제 글자와 어긋나지 않는지 잽니다.
+
+`target/check hold`는 진짜 마우스와 키보드로 렌즈를 옮기고, 크기를 바꾸고, 닫고, 단축키와 설정을 써 봅니다. 터미널에 손쉬운
+사용 권한도 있어야 하고, 도는 동안에는 Mac을 만지지 않습니다.
+
+단축키와 설정 창은 화면에 띄우지 않고도 확인합니다.
+
+```sh
+swiftc -wmo -swift-version 6 -target arm64-apple-macosx14.0 \
+  apps/macos/Shortcuts.swift apps/macos/Settings.swift apps/macos/test/shortcuts.swift -o target/shortcuts
+target/shortcuts
 ```
 
 확장 프로그램은 실제 Chrome에서 확인합니다. 다른 브라우저는 `CHROME`에 실행 파일의 경로를 적습니다.
