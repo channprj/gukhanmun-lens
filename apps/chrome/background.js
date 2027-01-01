@@ -40,6 +40,12 @@ async function remember(host, on) {
   await chrome.storage.local.set({ sites });
 }
 
+/** The text may have changed in a frame, but the toast belongs to the page. */
+async function toast(tabId) {
+  const { toast } = await readSettings();
+  if (toast) await chrome.scripting.executeScript({ target: { tabId }, files: ["toast.js"] });
+}
+
 /** The back button shows an earlier page as it was, without running the registered scripts. */
 async function turnOnNext({ id }) {
   const { url } = await chrome.tabs.get(id);
@@ -84,6 +90,8 @@ chrome.action.onClicked.addListener(toggle);
 chrome.runtime.onMessage.addListener((message, { tab }, reply) => {
   if (message === "on") show(tab.id, "한", "원래 글자로 되돌리기");
   else if (message === "off") show(tab.id, "", "한자를 한글로 바꾸기");
+  else if (message === "changed") toast(tab.id);
+  else if (message === "toggle") toggle(tab);
   else if (message === "left") turnOnNext(tab).catch(() => {}); // The tab may have closed.
   else {
     convert(message).then(reply, (error) => {

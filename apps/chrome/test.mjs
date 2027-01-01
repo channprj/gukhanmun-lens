@@ -6,7 +6,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, beforeEach, test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 const CHROME =
   process.env.CHROME ??
@@ -24,6 +25,8 @@ const PAGE = `<!doctype html><html lang="ko"><meta charset="utf-8"><title>test</
 </body></html>`;
 
 const CONVERTED = "document.querySelector('h1').textContent === '대한민국헌법'";
+
+const TOAST = "document.querySelector('gukhanmun-lens-toast:not([inert])')";
 
 let browser, profile, server, url, send, page, extension;
 
@@ -57,6 +60,12 @@ before(async () => {
       .catch(() => false);
   }
   page = await open(url);
+});
+
+beforeEach(async () => {
+  await set({ remember: true, toast: true, sites: {} });
+  await page.front();
+  await page.go(url);
 });
 
 after(async () => {
@@ -124,54 +133,49 @@ test("converts and restores a page longer than one step", async () => {
 
 test("keeps a site on until it is turned off", async () => {
   await page.press();
-  await page.until(CONVERTED);
+  await remembers({ "127.0.0.1": true });
   await page.go(url);
-  await page.until(CONVERTED);
-  await eventually(async () => (await page.badge()) === "한", "the badge is back");
+  await page.on();
   await page.go(`${url}another`);
-  await page.until(CONVERTED);
+  await page.on();
   const later = await open(`${url}later`);
-  await later.until(CONVERTED);
+  await later.on();
 
   await later.press();
+  await remembers({});
   await later.go(url);
-  await settled();
   assert.equal(await later.run(CONVERTED), false);
-  assert.deepEqual(await sites(), {});
   await later.close();
-  await page.go(url);
 });
 
 test("turns on a page of the site that the back button brings back", async () => {
   await page.go(`${url}earlier`);
   await page.go(url);
   await page.press();
+  await remembers({ "127.0.0.1": true });
   await page.run("history.back()");
-  await page.until(`location.pathname === "/earlier" && ${CONVERTED}`);
-  await eventually(async () => (await page.badge()) === "한", "the badge is back");
-  await page.press();
-  await page.go(url);
+  await page.until("location.pathname === '/earlier'");
+  await page.on();
 });
 
 test("turns a listed domain on with its subdomains, except the ones turned off", async () => {
   const at = (host) => url.replace("127.0.0.1", host);
   await set({ sites: { "korea.test": true } });
-  const blog = await open(at("blog.korea.test"));
-  await blog.until(CONVERTED);
   const other = await open(at("notkorea.test"));
+  const blog = await open(at("blog.korea.test"));
+  await blog.on();
   assert.equal(await other.run(CONVERTED), false);
 
-  await blog.front();
   await blog.press();
-  assert.deepEqual(await sites(), { "blog.korea.test": false, "korea.test": true });
+  await remembers({ "blog.korea.test": false, "korea.test": true });
   await blog.go(at("blog.korea.test"));
   await other.go(at("korea.test"));
   await other.until(CONVERTED);
   assert.equal(await blog.run(CONVERTED), false);
 
   await blog.press();
-  assert.deepEqual(await sites(), { "korea.test": true });
-  await Promise.all([blog.close(), other.close(), set({ sites: {} })]);
+  await remembers({ "korea.test": true });
+  await Promise.all([blog.close(), other.close()]);
 });
 
 test("gives every frame the state of the page", async () => {
@@ -185,16 +189,68 @@ test("gives every frame the state of the page", async () => {
   await outer.press();
   await frame.until(`!(${CONVERTED})`);
   await outer.close();
-  await set({ sites: {} });
 });
 
 test("remembers nothing when the setting is off", async () => {
   await set({ remember: false });
   await page.press();
   await page.until(CONVERTED);
-  assert.deepEqual(await sites(), {});
+  await remembers({});
+});
+
+test("shows a toast for three seconds, or as long as the pointer is on it", async () => {
+  const pressed = Date.now();
   await page.press();
-  await set({ remember: true });
+  await page.until(TOAST);
+  assert.equal(await page.run(`${TOAST}.shadowRoot.querySelector(".text").textContent`), "Translated gukhanmun");
+  const { top, left, right } = await page.run(`${TOAST}.getBoundingClientRect().toJSON()`);
+  assert.equal(top, 16);
+  assert.ok(Math.abs(left + right - (await page.run("innerWidth"))) < 2);
+  await page.until(`!${TOAST}`);
+  assert.ok(Date.now() - pressed >= 3000);
+  await page.press();
+
+  await page.press();
+  await page.until(TOAST);
+  await page.move(left + 10, top + 10);
+  await new Promise((resolve) => setTimeout(resolve, 3500));
+  assert.ok(await page.run(`!!${TOAST}`));
+  await page.move(0, 300);
+  await page.until(`!${TOAST}`);
+});
+
+test("shows the toast again while the last one is leaving", async () => {
+  for (let i = 0; i < 3; i++) {
+    await page.press();
+    await page.until(TOAST);
+    await page.press();
+    await page.until(`!${TOAST}`);
+  }
+});
+
+test("restores the page and forgets the site from the toast", async () => {
+  await page.press();
+  await remembers({ "127.0.0.1": true });
+  await page.until(TOAST);
+  await page.run(`${TOAST}.shadowRoot.querySelector("button").click()`);
+  await page.until(`!(${CONVERTED}) && !${TOAST}`);
+  await remembers({});
+  assert.equal(await page.badge(), "");
+});
+
+test("shows no toast when the setting is off or nothing changed", async () => {
+  await set({ toast: false });
+  await page.press();
+  await page.until(CONVERTED);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(await page.run(`!!${TOAST}`), false);
+
+  await set({ toast: true, sites: {} });
+  await page.go(url);
+  await page.run("document.body.textContent = '한글만 있는 글'");
+  await page.press();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(await page.run(`!!${TOAST}`), false);
 });
 
 test("cannot reach the network", async () => {
@@ -240,7 +296,8 @@ async function attach(matches) {
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   };
-  return { targetId, run };
+  const move = (x, y) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sessionId);
+  return { targetId, run, move };
 }
 
 function worker() {
@@ -250,22 +307,18 @@ function worker() {
 async function set(settings) {
   const { run } = await worker();
   await run(`chrome.storage.local.set(${JSON.stringify(settings)})`);
-  await settled();
+  if (settings.sites) await remembers(settings.sites);
 }
 
-async function sites() {
-  const { run } = await worker();
-  return run("chrome.storage.local.get({ sites: {} }).then(({ sites }) => sites)");
-}
-
-/** Waits until the worker has registered every site, as a pattern to turn on or as an exception to one. */
-async function settled() {
+/** Waits until the worker has stored the sites and registered each one: as a pattern to turn on, or as an exception. */
+async function remembers(expected) {
   const { run } = await worker();
   await eventually(async () => {
+    const { sites } = await run("chrome.storage.local.get({ sites: {} })");
     const scripts = await run("chrome.scripting.getRegisteredContentScripts()");
     const patterns = scripts.flatMap(({ matches, excludeMatches = [] }) => [...matches, ...excludeMatches]);
-    return patterns.length === Object.keys(await sites()).length;
-  }, "the sites are registered");
+    return isDeepStrictEqual(sites, expected) && patterns.length === Object.keys(expected).length;
+  }, `the sites are ${JSON.stringify(expected)}`);
 }
 
 async function eventually(check, condition) {
@@ -278,7 +331,7 @@ async function eventually(check, condition) {
 
 async function open(address) {
   const { targetId } = await send("Target.createTarget", { url: address });
-  const { run } = await attach((target) => target.targetId === targetId);
+  const { run, move } = await attach((target) => target.targetId === targetId);
   // A page that is being replaced cannot answer.
   const until = (condition) => eventually(() => run(condition).catch(() => false), condition);
   const loaded = (address) => until(`location.href === "${address}" && document.readyState === "complete" && !window.left`);
@@ -297,6 +350,11 @@ async function open(address) {
     await send("Extensions.triggerAction", { id: extension, targetId: tab.targetId });
     await eventually(async () => (await badge()) !== before, "the badge changed");
   };
+  /** Waits until the page has turned on by itself. */
+  const on = async () => {
+    await until(CONVERTED);
+    await eventually(async () => (await badge()) === "한", "the badge says so");
+  };
   const go = async (address) => {
     await run(`window.left = true; location.href === "${address}" ? location.reload() : location.assign("${address}")`);
     await loaded(address);
@@ -307,5 +365,5 @@ async function open(address) {
     const { run } = await attach((target) => target.type === "iframe" && target.url.includes(host));
     return { run, until: (condition) => eventually(() => run(condition), condition) };
   };
-  return { run, until, press, badge, go, front, close, frame };
+  return { run, move, until, press, badge, on, go, front, close, frame };
 }

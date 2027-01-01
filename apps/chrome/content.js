@@ -11,6 +11,7 @@ globalThis.gukhanmunLens ??= (() => {
 
   const changed = new WeakMap(); // text node -> { before, after }
   let active = false;
+  let told = false; // that the text of the page changed
 
   /** `japanese` remembers the answer for each block, which may hold thousands of text nodes. */
   function isForeign(node, japanese) {
@@ -37,6 +38,8 @@ globalThis.gukhanmunLens ??= (() => {
   function change(node, after) {
     changed.set(node, { before: node.data, after });
     node.data = after;
+    if (!told) chrome.runtime.sendMessage("changed");
+    told = true;
   }
 
   /**
@@ -114,10 +117,12 @@ globalThis.gukhanmunLens ??= (() => {
       active = on;
       report();
       if (active) {
+        told = false;
         observer.observe(document.body, { childList: true, characterData: true, subtree: true });
         convert([document.body]);
       } else {
         observer.disconnect();
+        document.querySelector("gukhanmun-lens-toast:not([inert])")?.dispatchEvent(new Event("leave"));
         for (const node of textNodes(document.body)) {
           const text = changed.get(node);
           if (text && node.data === text.after) node.data = text.before;
