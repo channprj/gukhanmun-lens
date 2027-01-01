@@ -89,7 +89,9 @@ U0에서 정하고 나머지 단위가 함께 쓴다.
   - 이 저장소의 `LICENSE`와 소스 위치
   - Gukhanmun의 `LICENSE`, `NOTICE.md`, 같은 버전의 소스 위치, 외래어 용례의 `ATTRIBUTION.md`
   - Apache-2.0 전문, PP-OCRv6와 Qota-OCR의 출처, 모델을 둘로 나눴다는 사실, Qota-OCR이 밝힌 AI-Hub 출처
-  - ONNX Runtime의 `LICENSE`와 `ThirdPartyNotices.txt`, Rust 크레이트의 라이선스 목록
+  - ONNX Runtime의 `LICENSE`와 `ThirdPartyNotices.txt`
+  - Rust 크레이트의 저작권 표시와 라이선스 전문. Gukhanmun 바이너리에 든 크레이트도 포함한다
+  - Gukhanmun의 한자 표에 쓰인 Unihan 자료의 Unicode License V3
 
 ## U6. Windows
 
@@ -118,8 +120,9 @@ U0에서 정하고 나머지 단위가 함께 쓴다.
   않는다.
 - **배포하기 전에:**
   - 확장 프로그램 폴더에 `LICENSE`, Gukhanmun의 같은 버전 소스 위치, 표준국어대사전의 출처와 CC BY-SA 2.0 KR 링크, 사전을
-    가공했다는 사실을 넣는다.
-  - 글을 기기 안에서만 처리한다는 개인정보처리방침을 공개하고, 스토어에 웹사이트 콘텐츠를 다룬다고 신고한다.
+    가공했다는 사실을 넣는다. WebAssembly에 든 Rust 크레이트와 Unihan 자료의 고지도 U5와 같이 넣는다.
+  - 글을 기기 안에서만 처리하고 스토어의 제한적 사용(Limited Use) 요건을 지킨다는 개인정보처리방침을 공개한다. 스토어에는
+    웹사이트 콘텐츠를 다룬다고 신고하고 제한적 사용을 확인한다.
   - 스토어 설명에 Gukhanmun과 별개인 프로젝트라고 적는다.
   - 아이콘을 공개 글꼴로 다시 그린다. 지금 아이콘은 Apple SD Gothic Neo로 그렸고, 제품 아이콘에 써도 되는지 분명하지 않다.
 
@@ -127,4 +130,5 @@ U0에서 정하고 나머지 단위가 함께 쓴다.
 
 | 결정 | 언제까지 | 추천 |
 |---|---|---|
+| GitHub Discussions 켜기 | 저장소 공개 | 켠다. [AI 사용 정책](../AI_POLICY.md)이 받아들여지지 않은 이슈의 코드를 토론에 올리라고 안내한다 |
 | 처음 보이는 방식 | U4 | 한자를 한글로 바꿔 그리기. 한자 위에 독음을 다는 방식은 그다음에 더한다 |
