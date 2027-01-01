@@ -1,0 +1,82 @@
+[
+  {
+    "metadataOutputVersion" : "3.0",
+    "storagePrecision" : "Float16",
+    "outputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 6 × 120)",
+        "shortDescription" : "",
+        "shape" : "[1, 6, 120]",
+        "name" : "y",
+        "type" : "MultiArray"
+      }
+    ],
+    "modelParameters" : [
+
+    ],
+    "specificationVersion" : 8,
+    "mlProgramOperationTypeHistogram" : {
+      "Ios16.maxPool" : 1,
+      "Ios17.reshape" : 6,
+      "Ios16.reduceMean" : 5,
+      "Ios16.softmax" : 2,
+      "Ios17.matmul" : 4,
+      "Ios17.transpose" : 6,
+      "Ios17.expandDims" : 1,
+      "Ios16.avgPool" : 1,
+      "Ios17.add" : 17,
+      "Ios16.reduceMax" : 6,
+      "Ios17.sliceByIndex" : 6,
+      "Ios17.squeeze" : 2,
+      "Pad" : 2,
+      "Ios17.layerNorm" : 5,
+      "Ios16.silu" : 5,
+      "Ios17.conv" : 59,
+      "Ios16.relu" : 10,
+      "Ios16.gelu" : 13,
+      "Ios17.sigmoidHard" : 5,
+      "Ios17.linear" : 8,
+      "Ios17.concat" : 2,
+      "Ios17.cast" : 6,
+      "Ios17.greaterEqual" : 4,
+      "Ios17.sub" : 2,
+      "Ios17.mul" : 13
+    },
+    "computePrecision" : "Mixed (Float16, Float32, Int32)",
+    "isUpdatable" : "0",
+    "stateSchema" : [
+
+    ],
+    "availability" : {
+      "macOS" : "14.0",
+      "tvOS" : "17.0",
+      "visionOS" : "1.0",
+      "watchOS" : "10.0",
+      "iOS" : "17.0",
+      "macCatalyst" : "17.0"
+    },
+    "modelType" : {
+      "name" : "MLModelType_mlProgram"
+    },
+    "userDefinedMetadata" : {
+
+    },
+    "inputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 3 × 48 × 960)",
+        "shortDescription" : "",
+        "shape" : "[1, 3, 48, 960]",
+        "name" : "x",
+        "type" : "MultiArray"
+      }
+    ],
+    "generatedClassName" : "read",
+    "method" : "predict"
+  }
+]

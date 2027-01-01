@@ -186,8 +186,8 @@ extension NSScreen {
     private func load() async -> Engine? {
         let task = engine ?? Task.detached(priority: .userInitiated) {
             let program = Bundle.main.bundleURL.appending(path: "Contents/Helpers/gukhanmun").path
-            let readings = Bundle.main.path(forResource: "readings", ofType: "gukfst") ?? ""
-            return lens_new(program, readings).map(Engine.init)
+            let resources = Bundle.main.resourcePath ?? ""
+            return lens_new(program, resources + "/readings.gukfst", resources).map(Engine.init)
         }
         engine = task
         let loaded = await task.value

@@ -1,32 +1,17 @@
 //! Reads the characters in one line of text.
 
 use lens_core::{Frame, Line, Rect, pitch};
-use ort::environment::Environment;
-use ort::session::Session;
-use ort::value::TensorRef;
 
-use crate::{Error, session};
+use crate::Error;
+use crate::engine::Scorer;
 
-const HEIGHT: usize = 48;
-const MIN_WIDTH: usize = 320;
+pub const HEIGHT: usize = 48;
 /// Memory grows with the width the model sees at once, so a longer line is read in pieces.
 const MAX_WIDTH: usize = 960;
-/// Text positions scored at a time. Each takes a few buffers of 30,246 numbers.
-const POSITIONS: usize = 16;
 
-pub struct Reader {
-    body: Session,
-    head: Session,
-}
+pub struct Reader(pub Scorer);
 
 impl Reader {
-    pub fn new(env: &Environment) -> Result<Reader, Error> {
-        Ok(Reader {
-            body: session(env, include_bytes!(env!("BODY")), 1)?,
-            head: session(env, include_bytes!(env!("HEAD")), 1)?,
-        })
-    }
-
     pub fn read(&mut self, frame: &Frame, rect: Rect, charset: &[String]) -> Result<Line, Error> {
         let mut line = Line {
             rect,
@@ -39,15 +24,15 @@ impl Reader {
         };
         for (piece, space_after) in pieces(frame, rect) {
             let width = (piece.width as usize * HEIGHT).div_ceil(piece.height as usize);
-            let stride = width.max(MIN_WIDTH);
-            let best = self.best_characters(&resample(frame, piece, width, stride), stride)?;
+            let stride = Scorer::stride(width);
+            let best = self.0.run(stride, |input| resample(frame, piece, width, input))?;
             let step = stride as f32 / best.len() as f32 * piece.width as f32 / width as f32;
             let mut start = 0;
             // Equal neighbors are one character, and 0 separates characters.
-            for run in best.chunk_by(|a, b| a == b) {
-                if run[0] != 0 {
+            for run in best.chunk_by(|a, b| a.0 == b.0) {
+                if run[0].0 != 0 {
                     let center = piece.x as f32 + (start as f32 + run.len() as f32 / 2.0) * step;
-                    add(&charset[run[0]], center);
+                    add(&charset[run[0].0], center);
                 }
                 start += run.len();
             }
@@ -57,21 +42,6 @@ impl Reader {
         }
         join_hanja(&mut line);
         Ok(line)
-    }
-
-    fn best_characters(&mut self, input: &[f32], width: usize) -> Result<Vec<usize>, Error> {
-        let input = TensorRef::from_array_view(([1, 3, HEIGHT, width], input))?;
-        let output = self.body.run(ort::inputs![input])?;
-        let (shape, features) = output[0].try_extract_tensor::<f32>()?;
-        let depth = shape[2] as usize;
-        let mut best = Vec::with_capacity(features.len() / depth);
-        for part in features.chunks(POSITIONS * depth) {
-            let input = TensorRef::from_array_view(([1, part.len() / depth, depth], part))?;
-            let output = self.head.run(ort::inputs![input])?;
-            let (shape, scores) = output[0].try_extract_tensor::<f32>()?;
-            best.extend(scores.chunks_exact(shape[2] as usize).map(argmax));
-        }
-        Ok(best)
     }
 }
 
@@ -89,16 +59,6 @@ fn join_hanja(line: &mut Line) {
     let kept: Vec<usize> = (0..text.len()).filter(|&at| keep(at)).collect();
     line.centers = kept.iter().map(|&at| line.centers[at]).collect();
     line.text = kept.into_iter().map(|at| text[at]).collect();
-}
-
-fn argmax(scores: &[f32]) -> usize {
-    let mut best = 0;
-    for (i, score) in scores.iter().enumerate() {
-        if *score > scores[best] {
-            best = i;
-        }
-    }
-    best
 }
 
 /// Cuts a long line at the widest gap in the second half of each piece. True means the gap is as wide as a space.
@@ -136,12 +96,12 @@ fn pieces(frame: &Frame, line: Rect) -> Vec<(Rect, bool)> {
     pieces
 }
 
-/// Scales `rect` to `width` x `HEIGHT` as planar BGR from -1 to 1, with the bilinear rule OpenCV uses by default.
-/// Columns from `width` to `stride` stay 0.
-fn resample(frame: &Frame, rect: Rect, width: usize, stride: usize) -> Vec<f32> {
+/// Scales `rect` to `width` x `HEIGHT` as planar BGR from -1 to 1, with the bilinear rule OpenCV uses by default. The
+/// columns of `out` after `width` are 0.
+fn resample(frame: &Frame, rect: Rect, width: usize, out: &mut [f32]) {
     let columns = axis(rect.width as usize, width);
     let rows = axis(rect.height as usize, HEIGHT);
-    let mut out = vec![0.0; 3 * HEIGHT * stride];
+    let stride = out.len() / (3 * HEIGHT);
     for (i, row) in out.chunks_exact_mut(stride).enumerate() {
         let (channel, (y0, y1, fy)) = (i / HEIGHT, rows[i % HEIGHT]);
         let at = |x: usize, y: usize| {
@@ -153,8 +113,8 @@ fn resample(frame: &Frame, rect: Rect, width: usize, stride: usize) -> Vec<f32> 
             let bottom = at(x0, y1) * (1.0 - fx) + at(x1, y1) * fx;
             *value = (top * (1.0 - fy) + bottom * fy) / 127.5 - 1.0;
         }
+        row[width..].fill(0.0);
     }
-    out
 }
 
 /// For each output position, the two source positions around it and the weight of the second.

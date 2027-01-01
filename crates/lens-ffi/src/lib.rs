@@ -25,13 +25,18 @@ pub struct LensPatch {
 type LensShow = unsafe extern "C" fn(*mut c_void, *const LensPatch, usize);
 
 /// # Safety
-/// `program` and `readings` are C strings.
+/// The three paths are C strings.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lens_new(program: *const c_char, readings: *const c_char) -> *mut Lens {
+pub unsafe extern "C" fn lens_new(
+    program: *const c_char,
+    readings: *const c_char,
+    models: *const c_char,
+) -> *mut Lens {
     // SAFETY: the caller promises it.
-    let [program, readings] = [program, readings].map(|path| unsafe { CStr::from_ptr(path) }.to_str());
+    let paths = [program, readings, models].map(|path| unsafe { CStr::from_ptr(path) }.to_str());
     guard(|| {
-        let lens = Lens::new(Path::new(program?), Path::new(readings?))?;
+        let [program, readings, models] = paths;
+        let lens = Lens::new(Path::new(program?), Path::new(readings?), Path::new(models?))?;
         Ok(Box::into_raw(Box::new(lens)))
     })
     .unwrap_or(ptr::null_mut())
@@ -179,10 +184,11 @@ mod tests {
     fn reads_a_screen_once() {
         let path = |path: &str| CString::new(path).unwrap();
         let (program, readings) = (path(lens_gukhanmun::PROGRAM), path(lens_gukhanmun::READINGS));
-        // SAFETY: both are C strings.
+        let models = path(lens_ocr::MODELS);
+        // SAFETY: all are C strings.
         let lens = unsafe {
-            assert!(lens_new(path("/nowhere").as_ptr(), readings.as_ptr()).is_null());
-            lens_new(program.as_ptr(), readings.as_ptr())
+            assert!(lens_new(path("/nowhere").as_ptr(), readings.as_ptr(), models.as_ptr()).is_null());
+            lens_new(program.as_ptr(), readings.as_ptr(), models.as_ptr())
         };
         assert!(!lens.is_null());
 

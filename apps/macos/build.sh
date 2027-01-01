@@ -10,16 +10,14 @@ contents="$app/Contents"
 rm -rf "$app" target/AppIcon.iconset
 mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources" target/AppIcon.iconset
 
-# ONNX Runtime in the static library wants C++ and CoreML. It also calls a function that is only in clang's runtime
-# (see crates/lens-ocr/build.rs), which swiftc links by itself.
 swiftc -O -swift-version 6 -target arm64-apple-macosx14.0 \
     -import-objc-header crates/lens-ffi/lens.h apps/macos/*.swift \
-    target/release/liblens_ffi.a -lc++ -framework Foundation -framework CoreML \
+    target/release/liblens_ffi.a -framework Foundation -framework CoreML \
     -o "$contents/MacOS/Gukhanmun Lens"
 
 # The cargo build downloads the archive and checks its hash.
 tar -xjf .cache/gukhanmun-aarch64-apple-darwin.tar.bz2 -C "$contents/Helpers" gukhanmun
-cp crates/lens-gukhanmun/readings.gukfst "$contents/Resources/"
+cp -R crates/lens-gukhanmun/readings.gukfst crates/lens-ocr/coreml/*.mlmodelc "$contents/Resources/"
 
 for size in 16 32 128; do
     sips -z $size $size apps/chrome/static/icon.png --out target/AppIcon.iconset/icon_${size}x$size.png >/dev/null

@@ -21,10 +21,11 @@ typedef struct {
 /// here hangs.
 typedef void (*LensShow)(void *_Nullable context, const LensPatch *_Nullable patches, size_t count);
 
-/// Loads the models and starts gukhanmun, in about 0.1 s. Both paths are absolute: the program and `readings.gukfst`.
-/// NULL when it fails. It stays for the life of the process. Writing to a gukhanmun that died raises SIGPIPE, so the
-/// app must ignore that signal first.
-Lens *_Nullable lens_new(const char *_Nonnull program, const char *_Nonnull readings);
+/// Loads the models and starts gukhanmun. The first time on a Mac that takes a few seconds, because the system prepares
+/// the models for the Neural Engine, and later about 0.1 s. All paths are absolute: the program, `readings.gukfst`, and
+/// the folder of the models. NULL when it fails. It stays for the life of the process. Writing to a gukhanmun that died
+/// raises SIGPIPE, so the app must ignore that signal first.
+Lens *_Nullable lens_new(const char *_Nonnull program, const char *_Nonnull readings, const char *_Nonnull models);
 
 /// Takes a new frame and shows what is already known about it, in milliseconds. `bgra` points at the first of `width`
 /// pixels in each of `height` rows that are `stride` bytes apart. `x` and `y` say where on the display that pixel is, and

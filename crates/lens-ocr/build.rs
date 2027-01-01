@@ -1,7 +1,6 @@
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use lens_assets::asset;
 
@@ -12,25 +11,17 @@ const SCORES: &str = "p2o.pd_op.add.79.0";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    embed("CHARSET", &asset("charset.json"));
+    // Core ML has its own models there.
+    if env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
+        return;
+    }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let (body, head) = split(&fs::read(asset("int8.onnx")).unwrap());
     fs::write(out.join("body.onnx"), body).unwrap();
     fs::write(out.join("head.onnx"), head).unwrap();
-    embed("DET", &asset("det.onnx"));
-    embed("BODY", &out.join("body.onnx"));
-    embed("HEAD", &out.join("head.onnx"));
-    embed("CHARSET", &asset("charset.json"));
-
-    // ONNX Runtime's static library calls `__isPlatformVersionAtLeast`, which only clang links by itself.
-    if env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
-        let clang = Command::new("clang")
-            .arg("--print-resource-dir")
-            .output()
-            .expect("run clang");
-        let dir = String::from_utf8(clang.stdout).unwrap();
-        println!("cargo:rustc-link-search=native={}/lib/darwin", dir.trim());
-        println!("cargo:rustc-link-lib=static=clang_rt.osx");
-    }
+    fs::copy(asset("det.onnx"), out.join("det.onnx")).unwrap();
+    embed("MODELS", &out);
 }
 
 fn embed(var: &str, path: &Path) {

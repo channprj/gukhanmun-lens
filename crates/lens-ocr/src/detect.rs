@@ -1,21 +1,17 @@
 //! Finds the lines of text in a frame.
 
+use std::ops::Range;
+
 use lens_core::{Frame, Rect};
-use ort::environment::Environment;
-use ort::session::Session;
-use ort::value::TensorRef;
 
-use crate::{Error, session};
+use crate::Error;
+use crate::engine::Finder;
 
-/// Memory grows with the area the model sees at once, so it sees the frame in strips of about this many pixels.
-const STRIP_PIXELS: usize = 240_000;
-const MIN_STRIP_HEIGHT: usize = 192;
-/// Rows at a strip's inner edges whose result is dropped, because a line cut by the edge is not recognized well.
-const MARGIN: usize = 48;
-/// The model halves its input five times.
-const ALIGN: usize = 32;
+/// Rows or columns at a strip's inner edges whose result is dropped, because a line cut by the edge is not recognized
+/// well.
+pub const MARGIN: usize = 48;
 /// Mean and deviation of the blue, green and red channels in the model's training data.
-const CHANNELS: [(f32, f32); 3] = [(0.485, 0.229), (0.456, 0.224), (0.406, 0.225)];
+pub const CHANNELS: [(f32, f32); 3] = [(0.485, 0.229), (0.456, 0.224), (0.406, 0.225)];
 
 const PIXEL_THRESHOLD: f32 = 0.2;
 const BOX_THRESHOLD: f32 = 0.45;
@@ -23,54 +19,60 @@ const BOX_THRESHOLD: f32 = 0.45;
 const UNCLIP: f32 = 1.4;
 const MIN_SIDE: usize = 4;
 
-pub struct Detector(Session);
+pub struct Detector(pub Finder);
 
 impl Detector {
-    pub fn new(env: &Environment) -> Result<Detector, Error> {
-        Ok(Detector(session(env, include_bytes!(env!("DET")), 2)?))
-    }
-
     /// Boxes around lines, top to bottom and left to right.
     pub fn find(&mut self, frame: &Frame) -> Result<Vec<Rect>, Error> {
         let (width, height) = (frame.width as usize, frame.height as usize);
-        let stride = width.next_multiple_of(ALIGN);
-        let strip = (STRIP_PIXELS / stride / ALIGN * ALIGN).max(MIN_STRIP_HEIGHT);
-        let mut map: Vec<f32> = Vec::with_capacity(stride * height);
-        let mut top = 0;
-        loop {
-            let rows = strip.min((height - top).next_multiple_of(ALIGN));
-            let input = normalize(frame, top, stride, rows);
-            let input = TensorRef::from_array_view(([1, CHANNELS.len(), rows, stride], &*input))?;
-            let output = self.0.run(ort::inputs![input])?;
-            let (_, strip_map) = output[0].try_extract_tensor::<f32>()?;
-            let last = top + rows >= height;
-            let end = if last { height } else { top + rows - MARGIN };
-            map.extend(&strip_map[map.len() - top * stride..(end - top) * stride]);
-            if last {
-                return Ok(boxes(&map, stride, width, height));
+        let mut map = vec![0.0; width * height];
+        let [rows, columns] = Finder::strips(height, width);
+        for rows in &rows {
+            for columns in &columns {
+                let fill = |input: &mut [f32]| normalize(frame, rows, columns, input);
+                let strip = self.0.run(rows.len(), columns.len(), fill)?;
+                let inner = inner(columns, width);
+                for y in self::inner(rows, height) {
+                    let start = (y - rows.start) * columns.len() + inner.start - columns.start;
+                    map[y * width..][inner.clone()].copy_from_slice(&strip[start..start + inner.len()]);
+                }
             }
-            top += strip - 2 * MARGIN;
         }
+        Ok(boxes(&map, width, height))
     }
 }
 
-/// Planar BGR rows from `top`. Positions outside the frame repeat its last column and row.
-fn normalize(frame: &Frame, top: usize, width: usize, rows: usize) -> Vec<f32> {
-    let mut out = Vec::with_capacity(CHANNELS.len() * width * rows);
-    for (channel, (mean, deviation)) in CHANNELS.into_iter().enumerate() {
-        for y in top..top + rows {
-            let row = y.min(frame.height as usize - 1) * frame.width as usize;
-            out.extend((0..width).map(|x| {
-                let pixel = row + x.min(frame.width as usize - 1);
-                (f32::from(frame.bgra[pixel * 4 + channel]) / 255.0 - mean) / deviation
-            }));
+/// What counts of a strip of a frame that is `length` long.
+fn inner(strip: &Range<usize>, length: usize) -> Range<usize> {
+    let start = if strip.start == 0 { 0 } else { strip.start + MARGIN };
+    let end = if strip.end >= length {
+        length
+    } else {
+        strip.end - MARGIN
+    };
+    start..end
+}
+
+/// Writes `rows` and `columns` as planar BGR. Places outside the frame repeat its last column and row.
+fn normalize(frame: &Frame, rows: &Range<usize>, columns: &Range<usize>, out: &mut [f32]) {
+    let (width, height) = (frame.width as usize, frame.height as usize);
+    let inside = columns.start..columns.end.min(width);
+    let planes = out.chunks_exact_mut(rows.len() * columns.len());
+    for (channel, (plane, (mean, deviation))) in planes.zip(CHANNELS).enumerate() {
+        let values: [f32; 256] = std::array::from_fn(|value| (value as f32 / 255.0 - mean) / deviation);
+        for (out, y) in plane.chunks_exact_mut(columns.len()).zip(rows.clone()) {
+            let row = &frame.bgra.as_chunks::<4>().0[y.min(height - 1) * width..][inside.clone()];
+            let (out, rest) = out.split_at_mut(row.len());
+            for (out, pixel) in out.iter_mut().zip(row) {
+                *out = values[usize::from(pixel[channel])];
+            }
+            rest.fill(out[row.len() - 1]);
         }
     }
-    out
 }
 
 /// Boxes around the connected areas of a text probability map.
-fn boxes(map: &[f32], stride: usize, width: usize, height: usize) -> Vec<Rect> {
+fn boxes(map: &[f32], width: usize, height: usize) -> Vec<Rect> {
     let mut seen = vec![false; map.len()];
     let mut stack = Vec::new();
     let mut found = Vec::new();
@@ -80,16 +82,16 @@ fn boxes(map: &[f32], stride: usize, width: usize, height: usize) -> Vec<Rect> {
         }
         seen[start] = true;
         stack.push(start);
-        let (mut left, mut right, mut top, mut bottom) = (stride, 0, height, 0);
+        let (mut left, mut right, mut top, mut bottom) = (width, 0, height, 0);
         let mut best = 0.0f32;
         while let Some(i) = stack.pop() {
-            let (x, y) = (i % stride, i / stride);
+            let (x, y) = (i % width, i / width);
             (left, right) = (left.min(x), right.max(x));
             (top, bottom) = (top.min(y), bottom.max(y));
             best = best.max(map[i]);
             for ny in y.saturating_sub(1)..=(y + 1).min(height - 1) {
-                for nx in x.saturating_sub(1)..=(x + 1).min(stride - 1) {
-                    let next = ny * stride + nx;
+                for nx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                    let next = ny * width + nx;
                     if !seen[next] && map[next] > PIXEL_THRESHOLD {
                         seen[next] = true;
                         stack.push(next);

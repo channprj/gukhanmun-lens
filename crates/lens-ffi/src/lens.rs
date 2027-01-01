@@ -53,7 +53,7 @@ struct Engine {
 }
 
 impl Lens {
-    pub fn new(program: &Path, readings: &Path) -> Result<Lens, Error> {
+    pub fn new(program: &Path, readings: &Path, models: &Path) -> Result<Lens, Error> {
         // First, because the models can be loaded only once in a process.
         let converter = Converter::new(program, readings)?;
         Ok(Lens {
@@ -65,7 +65,7 @@ impl Lens {
             }),
             followed: Condvar::new(),
             engine: Mutex::new(Engine {
-                ocr: Ocr::new()?,
+                ocr: Ocr::new(models)?,
                 converter,
                 cache: Cache::default(),
             }),

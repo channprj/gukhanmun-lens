@@ -5,7 +5,7 @@ use std::io::BufReader;
 
 use lens_core::{Frame, Line, Span};
 use lens_gukhanmun::{Converter, PROGRAM, READINGS};
-use lens_ocr::{Error, Ocr};
+use lens_ocr::{Error, MODELS, Ocr};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -21,7 +21,7 @@ fn main() -> Result<(), Error> {
         [command, paths @ ..] if command == "read" && !paths.is_empty() => paths,
         _ => return Err("usage: lens-cli read image.png...".into()),
     };
-    let mut ocr = Ocr::new()?;
+    let mut ocr = Ocr::new(MODELS.as_ref())?;
     let mut converter = Converter::new(PROGRAM, READINGS)?;
     for path in paths {
         let frame = open(path).map_err(|error| format!("{path}: {error}"))?;
