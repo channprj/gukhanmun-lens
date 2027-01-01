@@ -1,17 +1,11 @@
-// Runs the extension in a real Chrome: node --test apps/chrome/test.mjs
-// Set CHROME to the browser to use. It needs `cargo run -p lens-assets` first.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 
-const CHROME =
-  process.env.CHROME ??
-  { darwin: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", linux: "google-chrome" }[process.platform];
+import { type Browser, eventually, launch, type Page } from "./browser.ts";
 
 const PAGE = `<!doctype html><html lang="ko"><meta charset="utf-8"><title>test</title><body>
 <h1>大韓民國憲法</h1>
@@ -28,38 +22,20 @@ const CONVERTED = "document.querySelector('h1').textContent === '대한민국헌
 
 const TOAST = "document.querySelector('gukhanmun-lens-toast:not([inert])')";
 
-let browser, profile, server, url, send, page, extension;
+type Sites = Record<string, boolean>;
+
+let browser: Browser, server: Server, url: string, page: Page;
 
 before(async () => {
   // The query is the address of a frame to put in the page.
   server = createServer((request, response) => {
-    const frame = request.url.split("?")[1];
+    const frame = request.url!.split("?")[1];
     response.setHeader("content-type", "text/html").end(PAGE + (frame ? `<iframe src="${frame}"></iframe>` : ""));
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  url = `http://127.0.0.1:${server.address().port}/`;
-  profile = await mkdtemp(join(tmpdir(), "lens-chrome-"));
-  browser = spawn(
-    CHROME,
-    [
-      "--headless=new",
-      "--no-first-run",
-      "--remote-debugging-pipe",
-      "--enable-unsafe-extension-debugging",
-      "--host-resolver-rules=MAP *.test 127.0.0.1",
-      `--user-data-dir=${profile}`,
-    ],
-    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
-  );
-  send = connect(browser.stdio[3], browser.stdio[4]);
-  extension = (await send("Extensions.loadUnpacked", { path: import.meta.dirname })).id;
-  // A press before the worker's first run has no listener to go to.
-  for (let ready = false; !ready; ) {
-    ready = await worker()
-      .then(({ run }) => run("chrome.action.onClicked.hasListeners()"))
-      .catch(() => false);
-  }
-  page = await open(url);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  browser = await launch(join(import.meta.dirname, "../dist"));
+  page = await browser.open(url);
 });
 
 beforeEach(async () => {
@@ -69,11 +45,8 @@ beforeEach(async () => {
 });
 
 after(async () => {
-  const closed = new Promise((resolve) => browser.once("exit", resolve));
-  await send("Browser.close");
-  await closed;
   server.close();
-  await rm(profile, { recursive: true, force: true, maxRetries: 5 });
+  await browser?.close();
 });
 
 test("turns hanja into hangul and back", async () => {
@@ -142,11 +115,11 @@ test("keeps a site on until it is turned off", async () => {
   await page.press();
   await remembers({ "127.0.0.1": true });
   await page.go(url);
-  await page.on();
+  await turnsOn(page);
   await page.go(`${url}another`);
-  await page.on();
-  const later = await open(`${url}later`);
-  await later.on();
+  await turnsOn(page);
+  const later = await browser.open(`${url}later`);
+  await turnsOn(later);
 
   await later.press();
   await remembers({});
@@ -162,15 +135,15 @@ test("turns on a page of the site that the back button brings back", async () =>
   await remembers({ "127.0.0.1": true });
   await page.run("history.back()");
   await page.until("location.pathname === '/earlier'");
-  await page.on();
+  await turnsOn(page);
 });
 
 test("turns a listed domain on with its subdomains, except the ones turned off", async () => {
-  const at = (host) => url.replace("127.0.0.1", host);
+  const at = (host: string) => url.replace("127.0.0.1", host);
   await set({ sites: { "korea.test": true } });
-  const other = await open(at("notkorea.test"));
-  const blog = await open(at("blog.korea.test"));
-  await blog.on();
+  const other = await browser.open(at("notkorea.test"));
+  const blog = await browser.open(at("blog.korea.test"));
+  await turnsOn(blog);
   assert.equal(await other.run(CONVERTED), false);
 
   await blog.press();
@@ -187,7 +160,7 @@ test("turns a listed domain on with its subdomains, except the ones turned off",
 
 test("gives every frame the state of the page", async () => {
   await set({ sites: { "framed.test": true } });
-  const outer = await open(`${url}?${url.replace("127.0.0.1", "framed.test")}`);
+  const outer = await browser.open(`${url}?${url.replace("127.0.0.1", "framed.test")}`);
   const frame = await outer.frame("framed.test");
   await frame.until(CONVERTED);
   await outer.press();
@@ -261,9 +234,9 @@ test("shows no toast when the setting is off or nothing changed", async () => {
 });
 
 test("edits the sites and the switches on the settings page", async () => {
-  const settings = await open(`chrome-extension://${extension}/options.html`);
+  const settings = await browser.open(`chrome-extension://${browser.extension}/options.html`);
   await settings.until("document.body.classList.contains('ready')");
-  const add = (text) => settings.run(`domain.value = ${JSON.stringify(text)}; document.forms[0].requestSubmit()`);
+  const add = (text: string) => settings.run(`domain.value = ${JSON.stringify(text)}; document.forms[0].requestSubmit()`);
   const rows = "[...document.querySelectorAll('li')].map((row) => row.textContent).join()";
 
   await add(" https://Example.com:8080/path?q ");
@@ -277,8 +250,8 @@ test("edits the sites and the switches on the settings page", async () => {
   }
   await remembers({ "example.com": true, "korea.test": true });
 
-  const typed = await open(url.replace("127.0.0.1", "korea.test"));
-  await typed.on();
+  const typed = await browser.open(url.replace("127.0.0.1", "korea.test"));
+  await turnsOn(typed);
   await typed.press();
   await remembers({ "example.com": true });
   await settings.until(`${rows} === "example.com"`);
@@ -300,118 +273,39 @@ test("edits the sites and the switches on the settings page", async () => {
 });
 
 test("cannot reach the network", async () => {
-  const { run } = await worker();
+  const { run } = await browser.worker();
   assert.equal(await run(`fetch("${url}").then(() => "reached", () => "blocked")`), "blocked");
 });
 
 test("says so on a page it may not change", async () => {
-  const settings = await open("chrome://version/");
+  const settings = await browser.open("chrome://version/");
   await settings.press();
   assert.equal(await settings.badge(), "!");
 });
 
-/** Chrome DevTools Protocol over the pipe: JSON messages that end with a zero byte. */
-function connect(input, output) {
-  const waiting = new Map();
-  let id = 0;
-  let buffer = "";
-  output.setEncoding("utf8").on("data", (data) => {
-    const messages = (buffer + data).split("\0");
-    buffer = messages.pop();
-    for (const message of messages.map((text) => JSON.parse(text))) {
-      const { resolve, reject } = waiting.get(message.id) ?? {};
-      waiting.delete(message.id);
-      if (message.error) reject?.(new Error(message.error.message));
-      else resolve?.(message.result);
-    }
-  });
-  return (method, params = {}, sessionId) =>
-    new Promise((resolve, reject) => {
-      waiting.set(++id, { resolve, reject });
-      input.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
-    });
+/** Waits until the page has turned on by itself. */
+async function turnsOn(page: Page) {
+  await page.until(CONVERTED);
+  await eventually(async () => (await page.badge()) === "한", "the badge says so");
 }
 
-async function attach(matches) {
-  const { targetInfos } = await send("Target.getTargets");
-  const { targetId } = targetInfos.find(matches);
-  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
-  const run = async (expression) => {
-    const options = { expression, awaitPromise: true, returnByValue: true };
-    const { result, exceptionDetails } = await send("Runtime.evaluate", options, sessionId);
-    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
-    return result.value;
-  };
-  const move = (x, y) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sessionId);
-  return { targetId, run, move };
-}
-
-function worker() {
-  return attach((target) => target.type === "service_worker" && target.url.includes(extension));
-}
-
-async function set(settings) {
-  const { run } = await worker();
+async function set(settings: { remember?: boolean; toast?: boolean; sites?: Sites }) {
+  const { run } = await browser.worker();
   await run(`chrome.storage.local.set(${JSON.stringify(settings)})`);
   if (settings.sites) await remembers(settings.sites);
 }
 
 /** Waits until the worker has stored the sites and registered them: as patterns to turn on, or as exceptions to those. */
-async function remembers(expected) {
-  const { run } = await worker();
+async function remembers(expected: Sites) {
+  const { run } = await browser.worker();
   const hosts = Object.keys(expected);
   const used = hosts.filter((host) => expected[host] || hosts.some((on) => expected[on] && host.endsWith(`.${on}`)));
   await eventually(async () => {
     const { sites } = await run("chrome.storage.local.get({ sites: {} })");
-    const scripts = await run("chrome.scripting.getRegisteredContentScripts()");
+    const scripts: { matches: string[]; excludeMatches?: string[] }[] = await run(
+      "chrome.scripting.getRegisteredContentScripts()",
+    );
     const patterns = scripts.flatMap(({ matches, excludeMatches = [] }) => [...matches, ...excludeMatches]);
     return isDeepStrictEqual(sites, expected) && patterns.length === used.length;
   }, `the sites are ${JSON.stringify(expected)}`);
-}
-
-async function eventually(check, condition) {
-  for (let i = 0; i < 400; i++) {
-    if (await check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  assert.fail(`never true: ${condition}`);
-}
-
-async function open(address) {
-  const { targetId } = await send("Target.createTarget", { url: address });
-  const { run, move } = await attach((target) => target.targetId === targetId);
-  // A page that is being replaced cannot answer.
-  const until = (condition) => eventually(() => run(condition).catch(() => false), condition);
-  const loaded = (address) => until(`location.href === "${address}" && document.readyState === "complete" && !window.left`);
-  await loaded(address);
-  const tabs = await send("Target.getTargets", { filter: [{ type: "tab" }] });
-  const tab = tabs.targetInfos.find((target) => target.url === address);
-  const badge = async () => {
-    const { run } = await worker();
-    return run(
-      `chrome.tabs.query({ active: true }).then(([tab]) => chrome.action.getBadgeText({ tabId: tab.id }))`,
-    );
-  };
-  // Every press changes the badge once the page has been told.
-  const press = async () => {
-    const before = await badge();
-    await send("Extensions.triggerAction", { id: extension, targetId: tab.targetId });
-    await eventually(async () => (await badge()) !== before, "the badge changed");
-  };
-  /** Waits until the page has turned on by itself. */
-  const on = async () => {
-    await until(CONVERTED);
-    await eventually(async () => (await badge()) === "한", "the badge says so");
-  };
-  const go = async (address) => {
-    await run(`window.left = true; location.href === "${address}" ? location.reload() : location.assign("${address}")`);
-    await loaded(address);
-  };
-  const front = () => send("Target.activateTarget", { targetId });
-  const close = () => send("Target.closeTarget", { targetId });
-  const frame = async (host) => {
-    const { run } = await attach((target) => target.type === "iframe" && target.url.includes(host));
-    return { run, until: (condition) => eventually(() => run(condition), condition) };
-  };
-  return { run, move, until, press, badge, on, go, front, close, frame };
 }

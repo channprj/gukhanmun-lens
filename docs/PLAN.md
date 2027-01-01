@@ -119,19 +119,20 @@ U0에서 정하고 나머지 단위가 함께 쓴다.
 ## U8. 브라우저 확장 프로그램
 
 - **전제:** U0
-- **파일:** `apps/chrome/`, `crates/lens-assets/src/main.rs`
+- **파일:** `apps/chrome/`
 - **변경:** 도구 막대 버튼을 누르면 그 페이지의 한자를 한글로 바꾸고, 다시 누르면 되돌린다. 나중에 더해지는 글도 바꾼다.
   한글 독음이 달린 낱말(`ruby`)은 변환기를 거치지 않고 그 독음으로 바꾼다. U2의 독음 사전을 함께 쓴다.
   켠 사이트와 설정에 적은 도메인에서는 저절로 켜진다. 바꾸면 3초 동안 알림을 띄운다. Chromium 기반 브라우저를 먼저 지원한다.
   권한은 `activeTab`, `scripting`, `storage`와 모든 사이트 접근을 쓴다.
 - **확인:** 실제 Chrome에서 바꾸기, 되돌리기, 나중에 더해진 글, 일본어와 중국어와 입력란 건너뛰기를 확인한다. 새로고침과
   뒤로 가기, 하위 도메인, 알림, 설정 페이지를 확인한다. 확장 프로그램에서 네트워크 요청이 막힌다.
-- **결과:** `node --test apps/chrome/test.mjs`의 열아홉 항목이 Chrome과 Brave에서 통과했다. 스토어 배포는 하지 않았다.
+- **결과:** `pnpm test`의 열아홉 항목이 Chrome과 Brave에서 통과했다. 스토어 배포는 하지 않았다.
 - **하지 않는 것:** 태그로 나뉜 낱말은 조각마다 따로 바꾼다. 탭 제목, 입력란, 선택 목록, 이미지 속 글자, 섀도 DOM은 바꾸지
   않는다.
 - **배포하기 전에:**
-  - 올리는 파일에서 `test.mjs`는 빼고 `NOTICE.md`, `THIRD-PARTY.txt`, `vendor/LICENSE`는 꼭 넣는다. Gukhanmun 버전을
-    올리면 `experiments/notices.py`로 `THIRD-PARTY.txt`를 다시 만들고 `NOTICE.md`의 버전과 사전 날짜를 맞춘다.
+  - `pnpm build`가 만든 `dist/`를 그대로 올린다. 라이선스와 고지도 그 안에 있다.
+  - Gukhanmun 버전은 `assets.lock`과 `apps/chrome/package.json`에서 함께 올린다. 그때 `experiments/notices.py`로
+    `THIRD-PARTY.txt`를 다시 만들고 `NOTICE.md`의 버전과 사전 날짜를 맞춘다.
   - 스토어에 [개인정보처리방침](../PRIVACY.md)의 주소를 적고, 웹사이트 콘텐츠를 다룬다고 신고하고, 제한적 사용(Limited
     Use)을 확인한다. 모든 사이트에 접근하는 까닭도 적는다. 권한이나 저장하는 값을 바꾸면 이 방침도 함께 고친다.
   - 스토어 설명에 Gukhanmun과 별개인 프로젝트라고 적는다.

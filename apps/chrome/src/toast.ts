@@ -201,7 +201,7 @@ if (!document.querySelector("gukhanmun-lens-toast:not([inert])")) {
     }
   `);
 
-  const element = (name, className, ...children) => {
+  const element = (name: string, className: string, ...children: (Node | string)[]) => {
     const element = Object.assign(document.createElement(name), { className });
     element.append(...children);
     return element;
@@ -234,7 +234,7 @@ if (!document.querySelector("gukhanmun-lens-toast:not([inert])")) {
   original.addEventListener("click", () => {
     leave();
     // The settings page shows the toast as a sample and has no text to restore.
-    if (location.protocol !== "chrome-extension:") chrome.runtime.sendMessage("toggle");
+    if (location.protocol !== "chrome-extension:") chrome.runtime.sendMessage<Message>("toggle");
   });
   host.addEventListener("leave", leave);
 

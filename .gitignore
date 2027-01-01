@@ -1,5 +1,6 @@
 .DS_Store
 .cache/
 .venv/
+node_modules/
 target/
-/apps/chrome/vendor/
+/apps/chrome/dist/

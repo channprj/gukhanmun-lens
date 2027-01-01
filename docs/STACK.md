@@ -20,7 +20,7 @@
 | macOS 앱 | Swift, AppKit, ScreenCaptureKit | 화면이 바뀔 때만 프레임을 받고, 자기 창을 캡처에서 뺄 수 있다 |
 | Windows 앱 | Rust, Windows.Graphics.Capture | 코어를 직접 링크하고, 자기 창을 캡처에서 뺄 수 있다(Windows 10 2004 이상) |
 | Linux 앱 | Rust, xdg-desktop-portal과 PipeWire | Wayland에서 화면을 받는 표준 경로다 |
-| 브라우저 확장 프로그램 | Manifest V3, Gukhanmun 0.3.2 공식 WebAssembly. Chromium 기반 브라우저 우선 | 페이지의 글자를 직접 바꾸므로 OCR과 화면 캡처 권한이 필요 없다. 확장 프로그램은 네이티브 바이너리를 직접 실행할 수 없다 |
+| 브라우저 확장 프로그램 | Manifest V3, TypeScript, pnpm, Gukhanmun 0.3.2 공식 WebAssembly. Chromium 기반 브라우저 우선 | 페이지의 글자를 직접 바꾸므로 OCR과 화면 캡처 권한이 필요 없다. 확장 프로그램은 네이티브 바이너리를 직접 실행할 수 없다 |
 
 코어와 macOS 앱은 C ABI 정적 라이브러리로 잇습니다.
 
@@ -96,7 +96,8 @@ gukhanmun --format text/html --rendering ruby-on-hanja --numerals hangul-phoneti
 `이종근(李琮根)`의 한자를 그대로 두고, 사전이 한자를 함께 쓰라고 표시한 낱말은 `억울(抑鬱)`처럼 쓴다. 데스크톱은 각각
 `이종근(이종근)`과 `억울`로 바꾼다.
 
-- 패키지의 로더는 서비스 워커에서 쓸 수 없는 `import()`로 파일을 고르므로, 웹용 파일을 바로 불러온다.
+- npm 패키지 `@gukhanmun/wasm`과 `@gukhanmun/stdict-fst`를 쓴다. 패키지의 로더는 서비스 워커에서 쓸 수 없는 `import()`로
+  파일을 고르므로, 웹용 파일을 바로 불러온다.
 - 긴 페이지는 글 노드 20개씩 잇달아 보낸다. 답을 기다렸다가 다음을 보내면 1948년 헌법 페이지가 2.1초에서 13초로 느려진다.
 
 ## 측정
@@ -161,6 +162,7 @@ gukhanmun --format text/html --rendering ruby-on-hanja --numerals hangul-phoneti
 | 데스크톱에서 Gukhanmun WebAssembly | 네이티브 바이너리가 여섯 플랫폼에 모두 있다 |
 | `rten` | 순수 Rust이고 메모리를 덜 쓰지만, 실제 화면을 읽는 데 `ort`의 2.2~2.3배가 걸려 0.5초 기준을 못 맞춘다 |
 | 확장 프로그램에서 Native Messaging으로 바이너리 실행 | 확장 프로그램과 따로 프로그램을 설치해야 한다 |
+| 확장 프로그램에 번들러나 전용 프레임워크 | 파일이 몇 개뿐이고 밖에서 가져오는 코드는 변환기 하나다. `tsc`와 파일을 복사하는 스크립트로 충분하다 |
 | 처음부터 Firefox와 Safari까지 지원 | 배경 스크립트와 권한을 다루는 방식이 달라 시험할 브라우저가 늘어난다. Chromium 기반에서 먼저 다듬는다 |
 | 켜는 사이트마다 권한을 따로 묻기 | 접근 범위는 좁아지지만 사이트를 처음 켤 때마다 브라우저의 권한 창이 뜬다. 대신 코드를 켠 사이트에만 등록한다 |
 | Electron, Tauri | 작은 덮어 그리기 창에 웹뷰를 상주시킬 이유가 없다 |
