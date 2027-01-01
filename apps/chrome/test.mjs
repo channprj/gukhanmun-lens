@@ -23,10 +23,16 @@ const PAGE = `<!doctype html><html lang="ko"><meta charset="utf-8"><title>test</
 <select><option>漢字</option></select>
 </body></html>`;
 
+const CONVERTED = "document.querySelector('h1').textContent === '대한민국헌법'";
+
 let browser, profile, server, url, send, page, extension;
 
 before(async () => {
-  server = createServer((_, response) => response.setHeader("content-type", "text/html").end(PAGE));
+  // The query is the address of a frame to put in the page.
+  server = createServer((request, response) => {
+    const frame = request.url.split("?")[1];
+    response.setHeader("content-type", "text/html").end(PAGE + (frame ? `<iframe src="${frame}"></iframe>` : ""));
+  });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   url = `http://127.0.0.1:${server.address().port}/`;
   profile = await mkdtemp(join(tmpdir(), "lens-chrome-"));
@@ -37,6 +43,7 @@ before(async () => {
       "--no-first-run",
       "--remote-debugging-pipe",
       "--enable-unsafe-extension-debugging",
+      "--host-resolver-rules=MAP *.test 127.0.0.1",
       `--user-data-dir=${profile}`,
     ],
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
@@ -115,6 +122,81 @@ test("converts and restores a page longer than one step", async () => {
   assert.equal(await page.run(texts), JSON.stringify(Array(50).fill("漢字")));
 });
 
+test("keeps a site on until it is turned off", async () => {
+  await page.press();
+  await page.until(CONVERTED);
+  await page.go(url);
+  await page.until(CONVERTED);
+  await eventually(async () => (await page.badge()) === "한", "the badge is back");
+  await page.go(`${url}another`);
+  await page.until(CONVERTED);
+  const later = await open(`${url}later`);
+  await later.until(CONVERTED);
+
+  await later.press();
+  await later.go(url);
+  await settled();
+  assert.equal(await later.run(CONVERTED), false);
+  assert.deepEqual(await sites(), {});
+  await later.close();
+  await page.go(url);
+});
+
+test("turns on a page of the site that the back button brings back", async () => {
+  await page.go(`${url}earlier`);
+  await page.go(url);
+  await page.press();
+  await page.run("history.back()");
+  await page.until(`location.pathname === "/earlier" && ${CONVERTED}`);
+  await eventually(async () => (await page.badge()) === "한", "the badge is back");
+  await page.press();
+  await page.go(url);
+});
+
+test("turns a listed domain on with its subdomains, except the ones turned off", async () => {
+  const at = (host) => url.replace("127.0.0.1", host);
+  await set({ sites: { "korea.test": true } });
+  const blog = await open(at("blog.korea.test"));
+  await blog.until(CONVERTED);
+  const other = await open(at("notkorea.test"));
+  assert.equal(await other.run(CONVERTED), false);
+
+  await blog.front();
+  await blog.press();
+  assert.deepEqual(await sites(), { "blog.korea.test": false, "korea.test": true });
+  await blog.go(at("blog.korea.test"));
+  await other.go(at("korea.test"));
+  await other.until(CONVERTED);
+  assert.equal(await blog.run(CONVERTED), false);
+
+  await blog.press();
+  assert.deepEqual(await sites(), { "korea.test": true });
+  await Promise.all([blog.close(), other.close(), set({ sites: {} })]);
+});
+
+test("gives every frame the state of the page", async () => {
+  await set({ sites: { "framed.test": true } });
+  const outer = await open(`${url}?${url.replace("127.0.0.1", "framed.test")}`);
+  const frame = await outer.frame("framed.test");
+  await frame.until(CONVERTED);
+  await outer.press();
+  await outer.until(CONVERTED);
+  assert.equal(await frame.run(CONVERTED), true);
+  await outer.press();
+  await frame.until(`!(${CONVERTED})`);
+  await outer.close();
+  await set({ sites: {} });
+});
+
+test("remembers nothing when the setting is off", async () => {
+  await set({ remember: false });
+  await page.press();
+  await page.until(CONVERTED);
+  assert.deepEqual(await sites(), {});
+  await page.press();
+  await set({ remember: true });
+});
+
 test("cannot reach the network", async () => {
   const { run } = await worker();
   assert.equal(await run(`fetch("${url}").then(() => "reached", () => "blocked")`), "blocked");
@@ -165,6 +247,27 @@ function worker() {
   return attach((target) => target.type === "service_worker" && target.url.includes(extension));
 }
 
+async function set(settings) {
+  const { run } = await worker();
+  await run(`chrome.storage.local.set(${JSON.stringify(settings)})`);
+  await settled();
+}
+
+async function sites() {
+  const { run } = await worker();
+  return run("chrome.storage.local.get({ sites: {} }).then(({ sites }) => sites)");
+}
+
+/** Waits until the worker has registered every site, as a pattern to turn on or as an exception to one. */
+async function settled() {
+  const { run } = await worker();
+  await eventually(async () => {
+    const scripts = await run("chrome.scripting.getRegisteredContentScripts()");
+    const patterns = scripts.flatMap(({ matches, excludeMatches = [] }) => [...matches, ...excludeMatches]);
+    return patterns.length === Object.keys(await sites()).length;
+  }, "the sites are registered");
+}
+
 async function eventually(check, condition) {
   for (let i = 0; i < 400; i++) {
     if (await check()) return;
@@ -176,8 +279,10 @@ async function eventually(check, condition) {
 async function open(address) {
   const { targetId } = await send("Target.createTarget", { url: address });
   const { run } = await attach((target) => target.targetId === targetId);
-  const until = (condition) => eventually(() => run(condition), condition);
-  await until(`location.href === "${address}" && document.readyState === "complete"`);
+  // A page that is being replaced cannot answer.
+  const until = (condition) => eventually(() => run(condition).catch(() => false), condition);
+  const loaded = (address) => until(`location.href === "${address}" && document.readyState === "complete" && !window.left`);
+  await loaded(address);
   const tabs = await send("Target.getTargets", { filter: [{ type: "tab" }] });
   const tab = tabs.targetInfos.find((target) => target.url === address);
   const badge = async () => {
@@ -192,5 +297,15 @@ async function open(address) {
     await send("Extensions.triggerAction", { id: extension, targetId: tab.targetId });
     await eventually(async () => (await badge()) !== before, "the badge changed");
   };
-  return { run, until, press, badge };
+  const go = async (address) => {
+    await run(`window.left = true; location.href === "${address}" ? location.reload() : location.assign("${address}")`);
+    await loaded(address);
+  };
+  const front = () => send("Target.activateTarget", { targetId });
+  const close = () => send("Target.closeTarget", { targetId });
+  const frame = async (host) => {
+    const { run } = await attach((target) => target.type === "iframe" && target.url.includes(host));
+    return { run, until: (condition) => eventually(() => run(condition), condition) };
+  };
+  return { run, until, press, badge, go, front, close, frame };
 }

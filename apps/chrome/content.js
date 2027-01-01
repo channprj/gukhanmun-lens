@@ -1,5 +1,4 @@
-// Runs each time the toolbar button is pressed: the first run converts the page, the next one restores it.
-// The last value says whether the page is now converted.
+// Converts and restores a page. It may run again on the same page; the last value says whether the page is converted.
 globalThis.gukhanmunLens ??= (() => {
   const HANJA = /\p{Script=Han}/u;
   const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
@@ -96,9 +95,24 @@ globalThis.gukhanmunLens ??= (() => {
     convert(records.flatMap((record) => (record.type === "characterData" ? record.target : [...record.addedNodes]))),
   );
 
+  function report() {
+    if (window === top) chrome.runtime.sendMessage(active ? "on" : "off");
+  }
+
+  if (window === top) {
+    // The badge is gone when the back button brings the page back.
+    addEventListener("pageshow", (event) => event.persisted && report());
+    addEventListener("pagehide", () => active && chrome.runtime.sendMessage("left"));
+  }
+
   return {
-    toggle() {
-      active = !active;
+    get active() {
+      return active;
+    },
+    turn(on) {
+      if (on === active) return;
+      active = on;
+      report();
       if (active) {
         observer.observe(document.body, { childList: true, characterData: true, subtree: true });
         convert([document.body]);
@@ -109,9 +123,8 @@ globalThis.gukhanmunLens ??= (() => {
           if (text && node.data === text.after) node.data = text.before;
         }
       }
-      return active;
     },
   };
 })();
 
-globalThis.gukhanmunLens.toggle();
+globalThis.gukhanmunLens.active;
