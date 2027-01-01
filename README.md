@@ -57,7 +57,7 @@ sh apps/macos/install.sh
 
 렌즈는 이렇게 씁니다.
 
-- **옮기기:** 렌즈 위의 머리줄을 드래그합니다.
+- **옮기기:** 렌즈 위의 머리줄을 드래그합니다. 움직이는 동안에도 한글이 보입니다.
 - **크기 바꾸기:** 테두리나 모서리를 드래그합니다. 마우스를 올리면 테두리 색이 바뀝니다.
 - **끄기:** 머리줄의 X를 누릅니다. 앱은 메뉴 막대에 남아 있고, 다시 켜면 마지막 자리에 놓입니다. 앱까지 끝내려면 메뉴
   막대의 아이콘에서 **끝내기**를 고릅니다.
@@ -70,7 +70,10 @@ sh apps/macos/install.sh
 
 단축키는 다른 앱을 쓰는 중에도 듣습니다. 머리줄의 톱니바퀴나 메뉴 막대의 **설정…**에서 바꾸거나 지울 수 있습니다.
 
-세로로 쓴 글은 바꾸지 않습니다.
+세로로 써서 오른쪽에서 왼쪽으로 읽는 글도 바꿉니다. 한글도 세로로 놓입니다.
+
+설치하거나 새 버전으로 바꾼 뒤 처음 켤 때는 macOS가 글자를 읽는 모델을 준비하느라 첫 글자가 바뀌기까지 몇 초에서 십몇 초가
+걸립니다. 그다음부터는 기다리지 않습니다.
 
 서명 인증서가 없는 Mac에서는 다시 빌드할 때마다 권한도 다시 켜야 합니다.
 
@@ -112,7 +115,7 @@ git config hook.check.command "sh -c 'sh scripts/check.sh'"
 
 ## 측정 재현
 
-정확도는 실제 화면 13장으로 확인합니다.
+정확도는 실제 화면 13장과 세로로 쓴 글 한 장으로 확인합니다.
 
 ```sh
 cargo test -p lens-cli -- --nocapture
@@ -135,6 +138,15 @@ target/check read
 ```
 
 `target/check scroll`은 페이지를 저절로 스크롤하면서 렌즈가 화면보다 얼마나 늦는지, 한글이 제 글자와 어긋나지 않는지 잽니다.
+뒤에 `large`를 붙이면 렌즈를 1384×1023 포인트로 놓습니다.
+
+`target/check drag`는 렌즈를 옮기고 늘이면서 한글이 렌즈를 따라가는지 잽니다. 마우스는 건드리지 않고 앱에 가짜 이벤트를 넣으므로,
+그 일을 하는 라이브러리를 먼저 만듭니다.
+
+```sh
+clang -O -fobjc-arc -dynamiclib -framework AppKit -framework QuartzCore apps/macos/test/drag.m -o target/drag.dylib
+target/check drag
+```
 
 `target/check hold`는 진짜 마우스와 키보드로 렌즈를 옮기고, 크기를 바꾸고, 닫고, 단축키와 설정을 써 봅니다. 터미널에 손쉬운
 사용 권한도 있어야 하고, 도는 동안에는 Mac을 만지지 않습니다.
@@ -168,6 +180,8 @@ AI를 써서 기여할 때는 먼저 [AI 사용 정책](AI_POLICY.md)을 읽어 
 ## 라이선스
 
 [GPL-3.0](LICENSE)(`GPL-3.0-only`)입니다. 시험용 화면의 출처와 이용 조건은 [SOURCES.md](fixtures/screens/SOURCES.md)에 있습니다.
+
+macOS에서 글자를 읽는 모델은 Apache-2.0입니다. 출처와 고친 점은 [NOTICE.md](crates/lens-ocr/coreml/NOTICE.md)에 있습니다.
 
 확장 프로그램에 든 것의 출처와 라이선스는 [NOTICE.md](apps/chrome/static/NOTICE.md)에, 다루는 정보는 [개인정보처리방침](PRIVACY.md)에
 있습니다.
