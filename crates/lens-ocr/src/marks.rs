@@ -278,11 +278,9 @@ impl Marks {
                 },
             );
         }
-        // The model gives a circle for the zero of a number too. Alone it is a button.
-        for at in 0..all.len() {
-            let near = [at.checked_sub(1), Some(at + 1)].into_iter().flatten();
-            let mut near = near.filter_map(|at| all.get(at)).map(|seen| seen.char);
-            if all[at].char == '○' && near.any(|c| c != '○' && is_hanja(c)) {
+        // The model gives a circle for the zero of a number too. Elsewhere it is a button, or stands for a name: 金○○.
+        for at in 1..all.len() {
+            if all[at].char == '○' && "〇一二三四五六七八九十百千".contains(all[at - 1].char) {
                 all[at].char = '〇';
             }
         }
@@ -416,7 +414,10 @@ mod tests {
     fn tells_a_zero_from_a_button() {
         let marks = marks(64, &[1..15, 17..31, 33..47]);
         assert_eq!(text(marks.space(seen("二○年", &[8, 24, 40]))), "二〇年");
-        assert_eq!(text(marks.space(seen("○자동", &[8, 24, 40]))), "○자동");
+        assert_eq!(text(marks.space(seen("一○○", &[8, 24, 40]))), "一〇〇");
+        for other in ["○자동", "○目的", "金○○"] {
+            assert_eq!(text(marks.space(seen(other, &[8, 24, 40]))), other);
+        }
     }
 
     #[test]
