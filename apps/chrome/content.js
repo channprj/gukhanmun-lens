@@ -5,7 +5,7 @@ globalThis.gukhanmunLens ??= (() => {
   const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
   const HANGUL = /\p{Script=Hangul}/u;
   // A form submits the text of an option that has no value attribute.
-  const SKIP = "script, style, noscript, textarea, option, ruby, [contenteditable], [translate=no], .notranslate";
+  const SKIP = "script, style, noscript, textarea, option, [contenteditable], [translate=no], .notranslate";
   const BLOCK = "p, li, dt, dd, td, th, h1, h2, h3, h4, h5, h6, blockquote, figcaption, section, article, div, body";
 
   const STEP = 20; // text nodes
@@ -35,6 +35,31 @@ globalThis.gukhanmunLens ??= (() => {
     return nodes;
   }
 
+  function change(node, after) {
+    changed.set(node, { before: node.data, after });
+    node.data = after;
+  }
+
+  /**
+   * Puts the hangul reading that the page gives for a word in place of its hanja. Some pages hide the reading, and it
+   * is right where the dictionary is not. A ruby with any other reading, such as kana, stays as it is.
+   */
+  function showReading(ruby) {
+    let word = [];
+    for (const node of textNodes(ruby)) {
+      const part = node.parentElement.closest("rt, rp, ruby");
+      if (part.localName === "ruby") word.push(node);
+      if (part.localName !== "rt") continue;
+      const reading = part.textContent;
+      if (word.some((node) => HANJA.test(node.data)) && HANGUL.test(reading) && !HANJA.test(reading)) {
+        const [first, ...rest] = [...word, ...textNodes(part)];
+        change(first, reading);
+        for (const node of rest) change(node, "");
+      }
+      word = [];
+    }
+  }
+
   async function convert(roots) {
     const japanese = new Map();
     const nodes = [...new Set(roots.flatMap(textNodes))].filter(
@@ -45,9 +70,12 @@ globalThis.gukhanmunLens ??= (() => {
         !node.parentElement.closest(SKIP) &&
         !isForeign(node, japanese),
     );
+    const ruby = (node) => node.parentElement.closest("ruby");
+    new Set(nodes.map(ruby).filter(Boolean)).forEach(showReading);
+    const plain = nodes.filter((node) => !ruby(node));
     // Text without spaces takes about 0.3 ms per character, so a long page changes step by step from the top.
-    for (let i = 0; i < nodes.length; i += STEP) {
-      const step = replace(nodes.slice(i, i + STEP));
+    for (let i = 0; i < plain.length; i += STEP) {
+      const step = replace(plain.slice(i, i + STEP));
       // The first reply means the dictionary is loaded. Waiting for every reply makes a page take six times as long.
       if (i === 0) await step;
     }
@@ -60,8 +88,7 @@ globalThis.gukhanmunLens ??= (() => {
     nodes.forEach((node, i) => {
       // The page may have changed the text while it was being converted.
       if (node.data !== before[i] || after[i] === before[i]) return;
-      changed.set(node, { before: before[i], after: after[i] });
-      node.data = after[i];
+      change(node, after[i]);
     });
   }
 

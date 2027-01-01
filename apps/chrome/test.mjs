@@ -18,7 +18,7 @@ const PAGE = `<!doctype html><html lang="ko"><meta charset="utf-8"><title>test</
 <p>日本語の文章</p>
 <p><b>東京</b>へ行く</p>
 <p lang="zh">中華人民共和國</p>
-<p><ruby>漢字<rt>한자</rt></ruby></p>
+<p><ruby>東京<rt>とうきょう</rt></ruby></p>
 <textarea>漢字</textarea>
 <select><option>漢字</option></select>
 </body></html>`;
@@ -72,11 +72,27 @@ test("turns hanja into hangul and back", async () => {
   assert.equal(await page.badge(), "");
 });
 
-test("leaves Japanese, Chinese, ruby, and form text alone", async () => {
+test("leaves Japanese, Chinese, and form text alone", async () => {
   await page.press();
   await page.until("document.querySelector('h1').textContent === '대한민국헌법'");
   const rest = "[...document.querySelectorAll('p:nth-of-type(n+2), textarea, option')].map((e) => e.textContent)";
-  assert.deepEqual(await page.run(rest), ["日本語の文章", "東京へ行く", "中華人民共和國", "漢字한자", "漢字", "漢字"]);
+  assert.deepEqual(await page.run(rest), ["日本語の文章", "東京へ行く", "中華人民共和國", "東京とうきょう", "漢字", "漢字"]);
+  await page.press();
+});
+
+test("shows the hangul reading of a word in place of its hanja", async () => {
+  const words = "<ruby>二〇二六年<rp>(</rp><rt>2026년</rt><rp>)</rp></ruby>의 <ruby>漢<rt>한</rt>字<rt>자</rt></ruby>";
+  await page.run(`document.body.insertAdjacentHTML("beforeend", "<p id=ruby>${words}</p>")`);
+  await page.press();
+  await page.until("document.querySelector('#ruby').innerText === '2026년의 한자'");
+  await page.press();
+  assert.equal(await page.run("document.querySelector('#ruby').innerHTML"), words);
+});
+
+test("writes a year given digit by digit in digits", async () => {
+  await page.run("document.body.insertAdjacentHTML('beforeend', '<p id=date>一九一九年 三月 一日의 三一運動, 二〇二六年 一二月 二三日</p>')");
+  await page.press();
+  await page.until("document.querySelector('#date').textContent === '1919년 3월 1일의 삼일운동, 2026년 12월 23일'");
   await page.press();
 });
 
