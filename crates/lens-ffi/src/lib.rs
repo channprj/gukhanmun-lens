@@ -23,6 +23,16 @@ pub struct LensPatch {
     is_column: bool,
 }
 
+/// The fields of a `Rect`, in the order that C knows.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LensRect {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
 type LensShow = unsafe extern "C" fn(*mut c_void, *const LensPatch, usize);
 
 /// # Safety
@@ -44,31 +54,43 @@ pub unsafe extern "C" fn lens_new(
 }
 
 /// # Safety
-/// `lens` comes from `lens_new`, `bgra` holds `width` pixels in each of `height` rows that are `stride` bytes apart, and
-/// `show` takes `context`.
+/// `lens` comes from `lens_new`, `bgra` holds the pixels of `place` in rows that are `stride` bytes apart, `changed` holds
+/// `changed_count` places, and `show` takes `context`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lens_follow(
     lens: &Lens,
     bgra: *const u8,
     stride: usize,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
+    place: LensRect,
     scale: u32,
+    changed: *const LensRect,
+    changed_count: usize,
     again: bool,
     show: LensShow,
     context: *mut c_void,
 ) {
     // The last row ends where the picture can end too.
-    let size = stride * (height as usize).saturating_sub(1) + width as usize * 4;
+    let size = stride * (place.height as usize).saturating_sub(1) + place.width as usize * 4;
     // SAFETY: the caller promises it.
-    let bgra = unsafe { slice::from_raw_parts(bgra, size) };
+    let (bgra, changed) = unsafe {
+        (
+            slice::from_raw_parts(bgra, size),
+            slice::from_raw_parts(changed, changed_count),
+        )
+    };
+    let rect = |LensRect { x, y, width, height }: &LensRect| Rect {
+        x: *x,
+        y: *y,
+        width: *width,
+        height: *height,
+    };
     guard(|| {
+        let changed: Vec<Rect> = changed.iter().map(rect).collect();
         let picture = Picture {
             bgra,
             stride,
-            rect: Rect { x, y, width, height },
+            rect: rect(&place),
+            changed: &changed,
         };
         lens.follow(picture, scale, again, &|readings| {
             // SAFETY: the caller promises it.
@@ -162,14 +184,19 @@ mod tests {
         unsafe {
             let height = (bgra.len() / stride) as u32;
             let context = (&raw mut followed).cast();
+            let place = LensRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            };
             lens_follow(
                 &*lens,
                 bgra.as_ptr(),
                 stride,
-                0,
-                0,
-                width,
-                height,
+                place,
+                1,
+                &place,
                 1,
                 true,
                 keep,

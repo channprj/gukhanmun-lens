@@ -124,11 +124,10 @@ impl Lens {
             state.screen.add(readings, frame);
             show(state.screen.known());
         };
-        let small = frame.at_1x(scale);
         let (mut seen, mut new) = (Vec::new(), Vec::new());
         // The engine counts from the top left of the frame.
         let places: Vec<Rect> = places.iter().map(|place| place.in_frame(frame)).collect();
-        let found = engine.find(&small, scale, &places)?;
+        let found = engine.find(frame, scale, &places)?;
         let lines = unread(
             found.into_iter().map(|line| line.on_display(frame)).collect(),
             known,
@@ -155,13 +154,14 @@ impl Lens {
 }
 
 impl Engine {
-    /// The boxes of the lines that touch `places`, which come from the top down.
-    fn find(&mut self, small: &Frame, scale: u32, places: &[Rect]) -> Result<Vec<Rect>, Error> {
+    /// The boxes of the lines that touch `places`, which come from the top down. All count from the top left of `frame`.
+    fn find(&mut self, frame: &Frame, scale: u32, places: &[Rect]) -> Result<Vec<Rect>, Error> {
+        let height = frame.height / scale;
         // Searching the rows between places that are far apart could take longer than all the rest.
         let mut bands: Vec<Range<u32>> = Vec::new();
         for place in places {
             let (top, bottom) = (place.y / scale, place.bottom() / scale);
-            let rows = top.saturating_sub(CONTEXT)..(bottom + CONTEXT).min(small.height);
+            let rows = top.saturating_sub(CONTEXT)..(bottom + CONTEXT).min(height);
             match bands.last_mut() {
                 Some(last) if rows.start <= last.end => last.end = last.end.max(rows.end),
                 _ => bands.push(rows),
@@ -170,26 +170,14 @@ impl Engine {
 
         let mut lines = Vec::new();
         for rows in bands {
-            let found = self.ocr.find(&small.part(Rect {
-                x: 0,
-                y: rows.start,
-                width: small.width,
-                height: rows.end - rows.start,
-            }))?;
+            let found = self.ocr.find(&frame.at_1x(scale, rows.clone()))?;
             for rect in found {
-                let is_cut = rect.y == rows.start && rows.start > 0
-                    || rect.bottom() == rows.end && rows.end < small.height;
+                let is_cut =
+                    rect.y == rows.start && rows.start > 0 || rect.bottom() == rows.end && rows.end < height;
                 let line = rect.scaled(scale);
                 if places.iter().any(|place| place.touches(&line)) {
                     if is_cut {
-                        let whole = [Rect {
-                            x: 0,
-                            y: 0,
-                            width: small.width,
-                            height: small.height,
-                        }
-                        .scaled(scale)];
-                        let mut all = self.find(small, scale, &whole)?;
+                        let mut all = self.find(frame, scale, &[frame.rect().in_frame(frame)])?;
                         all.retain(|line| places.iter().any(|place| place.touches(line)));
                         return Ok(all);
                     }

@@ -104,6 +104,9 @@ impl Screen {
         if self.view.shows(picture) {
             return false;
         }
+        for view in self.spares.iter_mut().chain([&mut self.view]) {
+            view.outdate(picture);
+        }
         let view = self.view_of(picture);
         let last = std::mem::replace(&mut self.view, View::new());
         let (old, new) = (last.sight(), view.sight());
@@ -118,7 +121,8 @@ impl Screen {
 
         let changed = (0..self.tiles.len()).filter(|&at| {
             let rect = self.tiles[at].rect;
-            !(was.holds(&rect) && old.is_at(rect, new, Shift::default()))
+            let can_differ = was != all || picture.changed.iter().any(|place| place.touches(&rect));
+            can_differ && !(was.holds(&rect) && old.is_at(rect, new, Shift::default()))
         });
         let changed: Vec<usize> = changed.collect();
         let distance = self.distance(old, new, &changed);

@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::ops::{AddAssign, Neg, Range};
 
 use serde::Serialize;
@@ -39,6 +38,13 @@ pub struct Rect {
 }
 
 impl Rect {
+    pub const ANYWHERE: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: u32::MAX,
+        height: u32::MAX,
+    };
+
     pub fn right(&self) -> u32 {
         self.x + self.width
     }
@@ -159,9 +165,21 @@ pub struct Picture<'a> {
     pub stride: usize,
     /// Where it is on the display.
     pub rect: Rect,
+    /// The places on the display that can look different than in the last picture. All others look the same.
+    pub changed: &'a [Rect],
 }
 
 impl<'a> Picture<'a> {
+    /// The part of it in `rect`, which it holds.
+    pub fn part(self, rect: Rect) -> Picture<'a> {
+        let start = (rect.y - self.rect.y) as usize * self.stride + (rect.x - self.rect.x) as usize * 4;
+        Picture {
+            bgra: &self.bgra[start..],
+            rect,
+            ..self
+        }
+    }
+
     /// The pixels of each row.
     pub fn rows(self) -> impl Iterator<Item = &'a [[u8; 4]]> {
         let width = self.rect.width as usize;
@@ -201,6 +219,7 @@ impl Frame {
             bgra: &self.bgra,
             stride: self.width as usize * 4,
             rect: self.rect(),
+            changed: &[Rect::ANYWHERE],
         }
     }
 
@@ -241,33 +260,46 @@ impl Frame {
         }
     }
 
-    /// The frame at one pixel per point, where `scale` is the pixels per point it has now. Its own place is 0, 0.
-    pub fn at_1x(&self, scale: u32) -> Cow<'_, Frame> {
-        if scale == 1 && (self.x, self.y) == (0, 0) {
-            return Cow::Borrowed(self);
-        }
-        let (width, height) = (self.width / scale, self.height / scale);
-        let mut bgra = Vec::with_capacity((width * height * 4) as usize);
-        for y in (0..height).map(|y| self.y + y * scale) {
-            for x in (0..width).map(|x| self.x + x * scale) {
-                let mut sums = [scale * scale / 2; 4];
-                for row in y..y + scale {
-                    for pixel in self.row(x..x + scale, row) {
-                        for (sum, value) in sums.iter_mut().zip(pixel) {
-                            *sum += u32::from(*value);
-                        }
-                    }
-                }
-                bgra.extend(sums.map(|sum| (sum / (scale * scale)) as u8));
+    /// Some `rows` of the frame at one pixel per point, where `scale` is the pixels per point it has now. They count from
+    /// its top left, and so does the place of what comes back.
+    pub fn at_1x(&self, scale: u32, rows: Range<u32>) -> Frame {
+        let (width, height) = (self.width / scale, rows.len() as u32);
+        let mut bgra = vec![0; (width * height * 4) as usize];
+        let (out, _) = bgra.as_chunks_mut();
+        for (out, row) in out.chunks_exact_mut(width.max(1) as usize).zip(rows.clone()) {
+            let top = self.y + row * scale;
+            let rows = (top..top + scale).map(|y| self.row(self.x..self.x + width * scale, y));
+            // With a number that the compiler knows it makes vectors.
+            match scale {
+                2 => shrink(out, rows, 2),
+                _ => shrink(out, rows, scale as u16),
             }
         }
-        Cow::Owned(Frame {
+        Frame {
             x: 0,
-            y: 0,
+            y: rows.start,
             width,
             height,
             bgra,
-        })
+        }
+    }
+}
+
+/// Makes each pixel of `out` the mean of `scale` by `scale` of those in `rows`.
+#[inline(always)]
+fn shrink<'a>(out: &mut [[u8; 4]], rows: impl Iterator<Item = &'a [[u8; 4]]>, scale: u16) {
+    let mut sums = vec![[scale * scale / 2; 4]; out.len()];
+    for row in rows {
+        for (sum, pixels) in sums.iter_mut().zip(row.chunks_exact(usize::from(scale))) {
+            for pixel in pixels {
+                for (sum, value) in sum.iter_mut().zip(pixel) {
+                    *sum += u16::from(*value);
+                }
+            }
+        }
+    }
+    for (pixel, sum) in out.iter_mut().zip(sums) {
+        *pixel = sum.map(|sum| (sum / (scale * scale)) as u8);
     }
 }
 

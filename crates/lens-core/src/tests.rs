@@ -555,14 +555,15 @@ fn leaves_text_that_the_edge_cuts() {
 
 #[test]
 fn halves_a_frame() {
-    let mut frame = frame(4, 2);
-    for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 0)] {
+    let mut frame = frame(4, 4);
+    for (x, y) in [(0, 2), (1, 2), (0, 3), (1, 3), (2, 2)] {
         set(&mut frame, x, y, [0, 0, 0, 255]);
     }
-    let half = frame.at_1x(2);
-    assert_eq!((half.width, half.height), (2, 1));
-    assert_eq!(half.pixel(0, 0), [0, 0, 0, 255]);
-    assert_eq!(half.pixel(1, 0), [186, 188, 189, 255]);
+    (frame.x, frame.y) = (10, 20);
+    let half = frame.at_1x(2, 1..2);
+    assert_eq!((half.x, half.y, half.width, half.height), (0, 1, 2, 1));
+    assert_eq!(half.pixel(0, 1), [0, 0, 0, 255]);
+    assert_eq!(half.pixel(1, 1), [186, 188, 189, 255]);
 }
 
 /// Fills a square of 24 pixels with something that looks different for every `step`.
@@ -880,6 +881,40 @@ fn reads_a_line_again_when_it_comes_out_from_under_a_header() {
         let (sight, line) = sight(60 - more);
         assert_eq!(screen.known(), [reading(&sight, &line)]);
     }
+}
+
+#[test]
+fn compares_only_the_places_that_changed() {
+    let mut page = frame(400, 300);
+    let mut screen = Screen::new(at(0));
+    screen.follow(page.picture(), at(0));
+    screen.take(at(0));
+    // More frames than are kept, so that each takes over the memory of an older one.
+    for n in 1..9 {
+        let line = write(&mut page, "國家", 30 * n, 30 * n);
+        let now = at(n * 999);
+        let changed = &[line.rect];
+        let picture = Picture {
+            changed,
+            ..page.picture()
+        };
+        assert!(screen.follow(picture, now));
+        assert!(screen.frame().bgra == page.bgra, "frame {n}");
+        let places = screen.take(now);
+        assert!(is_in(&places, line.rect) && !places.iter().any(|place| place.height > 32));
+    }
+    set(&mut page, 200, 290, BLACK);
+    let changed = &[Rect {
+        x: 0,
+        y: 0,
+        width: 400,
+        height: 280,
+    }];
+    let picture = Picture {
+        changed,
+        ..page.picture()
+    };
+    assert!(!screen.follow(picture, at(9999)));
 }
 
 #[test]

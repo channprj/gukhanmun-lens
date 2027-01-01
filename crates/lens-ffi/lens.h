@@ -7,6 +7,11 @@
 
 typedef struct Lens Lens;
 
+/// A place on the display, in pixels from its top left.
+typedef struct {
+    uint32_t x, y, width, height;
+} LensRect;
+
 /// A box to paint over the screen and the hangul to draw in it, in pixels from the top left of the display.
 typedef struct {
     uint32_t x, y, width, height;
@@ -29,12 +34,13 @@ typedef void (*LensShow)(void *_Nullable context, const LensPatch *_Nullable pat
 /// raises SIGPIPE, so the app must ignore that signal first.
 Lens *_Nullable lens_new(const char *_Nonnull program, const char *_Nonnull readings, const char *_Nonnull models);
 
-/// Takes a new frame and shows what is already known about it, in milliseconds. `bgra` points at the first of `width`
-/// pixels in each of `height` rows that are `stride` bytes apart. `x` and `y` say where on the display that pixel is, and
-/// `scale` is the number of pixels per point, 1 or 2. The place and the size are whole points. A frame that is the same as
-/// the last one shows nothing unless `again` is set. Call it from one thread.
-void lens_follow(Lens *_Nonnull lens, const uint8_t *_Nonnull bgra, size_t stride, uint32_t x, uint32_t y, uint32_t width,
-                 uint32_t height, uint32_t scale, bool again, LensShow _Nonnull show, void *_Nullable context);
+/// Takes a new frame and shows what is already known about it, in milliseconds. `bgra` points at the first pixel of
+/// `place`, whose rows are `stride` bytes apart. `scale` is the number of pixels per point, 1 or 2, and `place` is in whole
+/// points. Only what touches one of the `changed` places is compared with the last frame, except when `place` is another
+/// one. A frame that is the same as the last one shows nothing unless `again` is set. Call it from one thread.
+void lens_follow(Lens *_Nonnull lens, const uint8_t *_Nonnull bgra, size_t stride, LensRect place, uint32_t scale,
+                 const LensRect *_Nonnull changed, size_t changed_count, bool again, LensShow _Nonnull show,
+                 void *_Nullable context);
 
 /// Reads the lines of the newest frame that are not known yet and shows them as they are read. Call it from a second
 /// thread after every `lens_follow`; it returns at once when there is nothing to read. What keeps moving is read once it

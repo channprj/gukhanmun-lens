@@ -7,6 +7,8 @@ use crate::tint::TILE;
 use crate::{Frame, Picture, Rect, Shift};
 
 const RUN: usize = TILE as usize;
+/// So many changed places are told apart. More of them are seldom far fewer pixels than all.
+const PLACES: usize = 16;
 
 /// Keeps a frame with its prints, in memory that the next one can take over. New memory for a large frame costs as much
 /// time as filling it.
@@ -14,6 +16,8 @@ pub struct View {
     pub frame: Arc<Frame>,
     /// Column by column, because what scrolls stays in its column. The runs stand where the tiles do.
     prints: Vec<u64>,
+    /// The places that changed on the display since this frame.
+    stale: Vec<Rect>,
 }
 
 /// A frame, and its prints unless it is an older one.
@@ -34,6 +38,7 @@ impl View {
                 bgra: Vec::new(),
             }),
             prints: Vec::new(),
+            stale: Vec::new(),
         }
     }
 
@@ -44,13 +49,38 @@ impl View {
         }
     }
 
-    /// Whether `picture` is what this holds.
+    /// Whether `picture` is what this holds, which was the last one.
     pub fn shows(&self, picture: Picture) -> bool {
-        let Rect { x, y, width, .. } = picture.rect;
+        let mut places = picture
+            .changed
+            .iter()
+            .filter_map(|place| place.common(&picture.rect));
         self.frame.rect() == picture.rect
-            && (y..)
-                .zip(picture.rows())
-                .all(|(y, row)| self.frame.row(x..x + width, y) == row)
+            && places.all(|place| {
+                let columns = place.x..place.right();
+                let mut rows = (place.y..).zip(picture.part(place).rows());
+                rows.all(|(y, row)| self.frame.row(columns.clone(), y) == row)
+            })
+    }
+
+    /// Notes what changed from the last picture to this one. Every view but the one that gets it has to know.
+    pub fn outdate(&mut self, picture: Picture) {
+        let all = self.frame.rect();
+        // The changes say nothing about what is outside of the picture.
+        let changed = if all == picture.rect {
+            picture.changed
+        } else {
+            &[all]
+        };
+        for place in changed {
+            if !self.stale.iter().any(|stale| stale.holds(place)) {
+                self.stale.retain(|stale| !place.holds(stale));
+                self.stale.push(*place);
+            }
+        }
+        if self.stale.len() > PLACES {
+            self.stale = vec![all];
+        }
     }
 
     /// Takes over `picture`. Rows that are here already are not copied. None while someone still holds the frame.
@@ -62,18 +92,30 @@ impl View {
             (frame.x, frame.y, frame.width, frame.height) = (x, y, width, height);
             frame.bgra.resize((width * height * 4) as usize, 0);
             self.prints.resize(columns(picture.rect) * height as usize, 0);
+            self.stale = vec![picture.rect];
         }
-        for Band { top, rows, prints } in bands(picture) {
-            let mut differs = [is_new; RUN];
-            for (old, new) in self.prints.chunks_exact_mut(height as usize).zip(prints) {
-                for ((old, new), differs) in old[top..].iter_mut().zip(new).zip(&mut differs) {
-                    *differs |= *old != new;
-                    *old = new;
+        for place in std::mem::take(&mut self.stale) {
+            let Some(place) = place.runs().common(&picture.rect) else {
+                continue;
+            };
+            let (left, column) = ((place.x - x) as usize * 4, (place.x / TILE - x / TILE) as usize);
+            for Band { top, rows, prints } in bands(picture.part(place)) {
+                let top = top + (place.y - y) as usize;
+                let mut differs = [is_new; RUN];
+                let columns = self.prints.chunks_exact_mut(height as usize).skip(column);
+                for (old, new) in columns.zip(prints) {
+                    for ((old, new), differs) in
+                        old[top..].iter_mut().zip(new).zip(&mut differs).take(rows.len())
+                    {
+                        *differs |= *old != new;
+                        *old = new;
+                    }
                 }
-            }
-            let old = frame.bgra[top * width as usize * 4..].chunks_exact_mut(width as usize * 4);
-            for ((old, new), _) in old.zip(rows).zip(differs).filter(|(_, differs)| *differs) {
-                old.copy_from_slice(new.as_flattened());
+                let old = frame.bgra[top * width as usize * 4..].chunks_exact_mut(width as usize * 4);
+                for ((old, new), _) in old.zip(rows).zip(differs).filter(|(_, differs)| *differs) {
+                    let new = new.as_flattened();
+                    old[left..left + new.len()].copy_from_slice(new);
+                }
             }
         }
         Some(())
@@ -203,6 +245,19 @@ impl<'a> Sight<'a> {
             let mut prints = runs.map(|x| (x, y, print(x, y)));
             prints.find(|&(x, y, this)| this & 1 == 0 && this != print(x, y - 1))
         })
+    }
+}
+
+impl Rect {
+    /// The box of all runs that hold some of it.
+    fn runs(self) -> Rect {
+        let x = self.x / TILE * TILE;
+        let right = self.right().div_ceil(TILE).saturating_mul(TILE);
+        Rect {
+            x,
+            width: right - x,
+            ..self
+        }
     }
 }
 

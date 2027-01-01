@@ -172,7 +172,9 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
         guard let picture = old.picture, wanted.withLock({ $0 }) == number else { return }
 
         let isMoved = part != old.part
-        if isMoved || old.dirty.contains(where: part.intersects) {
+        // The first picture of a stream does not say what changed since the last one of another stream.
+        let changed = (isMoved ? [part] : old.dirty).map(part.intersection).filter { !$0.isEmpty }
+        if !changed.isEmpty {
             CVPixelBufferLockBaseAddress(picture, .readOnly)
             defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
             guard let base = CVPixelBufferGetBaseAddress(picture) else { return }
@@ -181,8 +183,8 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
             var shot = Shot(number: number, picture: picture)
             withUnsafeMutablePointer(to: &shot) { shot in
                 lens_follow(
-                    engine.lens, first.assumingMemoryBound(to: UInt8.self), stride, UInt32(part.minX), UInt32(part.minY),
-                    UInt32(part.width), UInt32(part.height), UInt32(display.scale), isMoved, show, shot)
+                    engine.lens, first.assumingMemoryBound(to: UInt8.self), stride, LensRect(part), UInt32(display.scale),
+                    changed.map(LensRect.init), changed.count, isMoved, show, shot)
             }
             read()
         } else if old.area != old.followed {
@@ -225,5 +227,13 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
         DispatchQueue.main.async { [number] in
             MainActor.assumeIsolated { (NSApp.delegate as? App)?.stopped(number, error) }
         }
+    }
+}
+
+private extension LensRect {
+    /// The pixels that hold some of `rect`.
+    init(_ rect: CGRect) {
+        let rect = rect.integral
+        self.init(x: UInt32(rect.minX), y: UInt32(rect.minY), width: UInt32(rect.width), height: UInt32(rect.height))
     }
 }
