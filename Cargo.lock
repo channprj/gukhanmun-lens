@@ -253,10 +253,11 @@ dependencies = [
 name = "lens-cli"
 version = "0.0.0"
 dependencies = [
- "lens-assets",
  "lens-core",
+ "lens-gukhanmun",
  "lens-ocr",
  "png",
+ "serde",
  "serde_json",
 ]
 
@@ -265,6 +266,14 @@ name = "lens-core"
 version = "0.0.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "lens-gukhanmun"
+version = "0.0.0"
+dependencies = [
+ "lens-assets",
+ "lens-core",
 ]
 
 [[package]]

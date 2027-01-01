@@ -1,12 +1,11 @@
 //! Reads every screen in `fixtures/screens/` and compares the result with the text that is really on it.
 
 use std::fs;
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::thread;
+use std::process::Command;
 
-use serde_json::Value;
+use lens_gukhanmun::{Converter, PROGRAM, READINGS};
+use serde_json::{Value, json};
 
 /// Errors per character once the hanja is read as hangul, over all screens together.
 const MAX_ERROR: f64 = 0.02;
@@ -38,20 +37,19 @@ fn reads_captured_screens() {
         .unwrap();
     assert_eq!(results.len(), images.len());
 
+    let mut converter = Converter::new(PROGRAM, READINGS).unwrap();
     let (mut errors, mut total) = (0, 0);
     for (image, lines) in images.iter().zip(results) {
         let truth = fs::read_to_string(image.with_extension("txt")).unwrap();
         let text: Vec<&str> = lines.iter().map(|line| line["text"].as_str().unwrap()).collect();
-        for line in &lines {
+        for (line, text) in lines.iter().zip(&text) {
             let centers = line["centers"].as_array().unwrap().len();
-            assert_eq!(
-                line["text"].as_str().unwrap().chars().count(),
-                centers,
-                "one center per character"
-            );
+            assert_eq!(text.chars().count(), centers, "one center per character");
+            assert_eq!(line["spans"], json!(converter.spans(text).unwrap()));
         }
 
-        let (truth, text) = (to_hangul(&truth), to_hangul(&text.join("\n")));
+        let truth = to_hangul(&mut converter, truth.lines());
+        let text = to_hangul(&mut converter, text);
         let wrong = distance(&truth, &text);
         let percent = 100.0 * wrong as f64 / truth.len() as f64;
         println!("{percent:5.2}%  {}", image.file_name().unwrap().display());
@@ -68,33 +66,20 @@ fn reads_captured_screens() {
 }
 
 /// The characters, without spaces, that a reader would see.
-fn to_hangul(text: &str) -> Vec<char> {
-    let mut gukhanmun = Command::new(env!("GUKHANMUN"))
-        .args([
-            // It reads Korean words as foreign names: 平和會義 becomes 다이라화회의.
-            "--no-loanwords",
-            "--disambiguation",
-            "off",
-            "--first-occurrence",
-            "off",
-            "--numerals",
-            "hangul-phonetic",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = gukhanmun.stdin.take().unwrap();
-    let text = text.to_owned();
-    let writer = thread::spawn(move || stdin.write_all(text.as_bytes()).unwrap());
-    let output = gukhanmun.wait_with_output().unwrap();
-    writer.join().unwrap();
-    assert!(output.status.success());
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect()
+fn to_hangul<'a>(converter: &mut Converter, lines: impl IntoIterator<Item = &'a str>) -> Vec<char> {
+    let mut seen = Vec::new();
+    for line in lines {
+        let chars: Vec<char> = line.chars().collect();
+        let mut at = 0;
+        for span in converter.spans(line).unwrap() {
+            seen.extend(&chars[at..span.chars.start]);
+            seen.extend(span.hangul.chars());
+            at = span.chars.end;
+        }
+        seen.extend(&chars[at..]);
+    }
+    seen.retain(|c| !c.is_whitespace());
+    seen
 }
 
 /// Levenshtein distance.

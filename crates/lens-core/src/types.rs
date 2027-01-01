@@ -35,7 +35,7 @@ pub struct Line {
 }
 
 /// A run of hanja in a line and its hangul reading.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Span {
     /// Range of `char` indexes in `Line::text`.
     pub chars: Range<usize>,

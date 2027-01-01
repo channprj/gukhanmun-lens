@@ -1,11 +1,20 @@
-//! `lens-cli read image.png...` prints the lines of text in each image as a JSON array.
+//! `lens-cli read image.png...` prints the lines of text in each image, with the hangul of their hanja, as a JSON array.
 
 use std::fs::File;
 use std::io::BufReader;
 use std::time::Duration;
 
-use lens_core::Frame;
+use lens_core::{Frame, Line, Span};
+use lens_gukhanmun::{Converter, PROGRAM, READINGS};
 use lens_ocr::{Error, Ocr};
+use serde::Serialize;
+
+#[derive(Serialize)]
+struct Reading {
+    #[serde(flatten)]
+    line: Line,
+    spans: Vec<Span>,
+}
 
 fn main() -> Result<(), Error> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -14,9 +23,18 @@ fn main() -> Result<(), Error> {
         _ => return Err("usage: lens-cli read image.png...".into()),
     };
     let mut ocr = Ocr::new()?;
+    let mut converter = Converter::new(PROGRAM, READINGS)?;
     for path in paths {
         let frame = open(path).map_err(|error| format!("{path}: {error}"))?;
-        println!("{}", serde_json::to_string_pretty(&ocr.read(&frame)?)?);
+        let readings = ocr
+            .read(&frame)?
+            .into_iter()
+            .map(|line| {
+                let spans = converter.spans(&line.text)?;
+                Ok(Reading { line, spans })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        println!("{}", serde_json::to_string_pretty(&readings)?);
     }
     Ok(())
 }

@@ -9,7 +9,7 @@
 | | 상태 |
 |---|---|
 | Chrome 확장 프로그램 | 웹 페이지의 한자를 바꿉니다. 아래 방법으로 설치해 쓸 수 있습니다 |
-| 데스크톱 렌즈 | 화면 위에 올려 이미지와 다른 앱의 글자까지 바꿉니다. 글자를 읽는 부분까지 만들었고 앱은 아직 없습니다 |
+| 데스크톱 렌즈 | 화면 위에 올려 이미지와 다른 앱의 글자까지 바꿉니다. 글자를 읽고 한글로 바꾸는 부분까지 만들었고 앱은 아직 없습니다 |
 
 - [기술 스택](docs/STACK.md): 무엇을 왜 골랐는지, 측정값과 남은 위험
 - [작업 계획](docs/PLAN.md): 작업 단위, 순서, 단위별 통과 조건
@@ -28,7 +28,7 @@ cargo run -p lens-assets
 
 ## 화면 글자 읽기
 
-`lens-cli`는 PNG 그림에서 줄마다 글자와 위치를 찾아 JSON으로 냅니다.
+`lens-cli`는 PNG 그림에서 줄마다 글자와 위치, 한자를 읽은 한글을 찾아 JSON으로 냅니다.
 
 ```sh
 cargo run --release -p lens-cli -- read 그림.png
@@ -69,6 +69,9 @@ AI를 써서 기여할 때는 먼저 [AI 사용 정책](AI_POLICY.md)을 읽어 
 ## 라이선스
 
 [GPL-3.0](LICENSE)(`GPL-3.0-only`)입니다. 시험용 화면의 출처와 이용 조건은 [SOURCES.md](fixtures/screens/SOURCES.md)에 있습니다.
+
+확장 프로그램에 든 것의 출처와 라이선스는 [NOTICE.md](apps/chrome/NOTICE.md)에, 다루는 정보는 [개인정보처리방침](PRIVACY.md)에
+있습니다.
 
 확장 프로그램의 아이콘은 [Gukhanmun 로고](https://github.com/dahlia/gukhanmun/tree/main/artwork)입니다. © 2026 Hong Minhee(洪民憙),
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). 어두운 도구 막대에서도 보이도록 글자 안쪽을 흰색으로 채우고
