@@ -3,7 +3,13 @@
 //     swiftc -O apps/macos/test/check.swift -o target/check
 //     target/check read [seconds of stillness]    measures how soon a reader sees hangul
 //     target/check scroll                         measures how well the hangul keeps to a page that scrolls
+//     target/check drag                           measures how well the hangul keeps to a lens that moves
 //     target/check hold [seconds of waiting]      uses the lens and the settings with the real pointer and keyboard
+//
+// `large` after any of them makes the lens 1384 by 1023 points. `drag` moves the lens with events of its own instead of the
+// pointer, through a library that it loads into the app:
+//
+//     clang -O -fobjc-arc -dynamiclib -framework AppKit -framework QuartzCore apps/macos/test/drag.m -o target/drag.dylib
 //
 // Needs screen recording permission for the terminal, and for `hold` the accessibility permission too. `hold` waits until
 // nobody has touched the Mac for a while, 30 seconds unless given. No other copy of the app may run, since only one can
@@ -14,7 +20,8 @@ import ScreenCaptureKit
 import WebKit
 
 let program = "target/Gukhanmun Lens.app/Contents/MacOS/Gukhanmun Lens"
-let arguments = CommandLine.arguments.dropFirst()
+let arguments = CommandLine.arguments.dropFirst().filter { $0 != "large" }
+let size = CommandLine.arguments.contains("large") ? CGSize(width: 1384, height: 1023) : CGSize(width: 760, height: 540)
 let seconds = arguments.dropFirst().first.flatMap(Double.init)
 let stillness = seconds ?? 60
 
@@ -31,16 +38,17 @@ let html = """
     section.dark { background: #16181d; color: #e8e8e8; margin: 0 -20px; padding: 1px 20px }
     .old { font-family: AppleMyungjo }
     </style><p id=line>文化와 歷史</p>
-    """ + (0..<6).map { part in
-        "<section class='\(["", "dark", "old"][part % 3])'><h3>第\(["一", "二", "三", "四", "五", "六"][part])章 總綱</h3>"
+    """ + (0..<12).map { part in
+        "<section class='\(["", "dark", "old"][part % 3])'><h3>第\(["一", "二", "三", "四", "五", "六"][part % 6])章 總綱</h3>"
             + paragraphs.map { "<p>\($0)</p>" }.joined() + "</section>"
     }.joined()
 
 /// A ruler outside the lens and one inside, whose every row tells how far down the page it is in Gray code, and a column of
 /// red hanja. They tell how far apart the screen, the lens, and its hangul are while the page scrolls.
+let (column, inner) = (Int(size.width) - 100, Int(size.width) + 10)
 let rulers = """
     document.body.style.margin = '20px 250px 20px 60px'
-    for (const left of [2, 690]) {
+    for (const left of [2, \(inner)]) {
         const ruler = document.body.appendChild(document.createElement('canvas'))
         ruler.width = 11, ruler.height = 2048
         ruler.style = `position: absolute; top: 0; left: ${left}px; width: 33px; height: 2048px; image-rendering: pixelated`
@@ -53,9 +61,81 @@ let rulers = """
     for (let y = 10; y < 2000; y += 40) {
         const word = document.body.appendChild(document.createElement('div'))
         word.textContent = ['國民', '憲法', '歷史', '文化', '學校'][y / 10 % 5]
-        word.style = `position: absolute; top: ${y}px; left: 580px; font: 20px/30px -apple-system; color: #e00000`
+        word.style = `position: absolute; top: ${y}px; left: \(column)px; font: 20px/30px -apple-system; color: #e00000`
     }
     """
+
+/// How far a lens in the middle of the page can go in `drag`, and the page for it: two columns with white between them, and
+/// white between the lines, by which the sides of the lens are found.
+let way = CGSize(width: 160, height: 80)
+let columns = """
+    document.body.style = 'columns: 2; column-gap: 40px; margin: 0; padding: 20px'
+    document.querySelectorAll('.dark').forEach((section) => section.className = '')
+    """
+
+/// A picture of the page of `drag`, with the first pixel of each point.
+struct Page {
+    let time: Double
+    let width, height: Int
+    let values: [SIMD4<UInt8>]
+
+    init?(_ pixels: CVPixelBuffer, _ time: Double) {
+        CVPixelBufferLockBaseAddress(pixels, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pixels) else { return nil }
+        let stride = CVPixelBufferGetBytesPerRow(pixels)
+        self.time = time
+        (width, height) = (CVPixelBufferGetWidth(pixels) / 2, CVPixelBufferGetHeight(pixels) / 2)
+        values = (0..<width * height).map { [width] in
+            base.load(fromByteOffset: $0 / width * 2 * stride + $0 % width * 8, as: SIMD4<UInt8>.self)
+        }
+    }
+
+    /// The part of `first` in one place, and `second` everywhere else.
+    init(merging first: Page, in place: CGRect, _ second: Page, in other: CGRect) {
+        (time, width, height) = (0, first.width, first.height)
+        values = first.values.indices.map { [width] at in
+            let point = CGPoint(x: at % width, y: at / width)
+            return place.insetBy(dx: 1, dy: 1).contains(point) && !other.contains(point) ? first.values[at] : second.values[at]
+        }
+    }
+
+    func isLike(_ other: Page, _ at: Int, within limit: Int = 48) -> Bool {
+        let (a, b) = (SIMD4<Int>(truncatingIfNeeded: values[at]), SIMD4<Int>(truncatingIfNeeded: other.values[at]))
+        return (a &- b).max() <= limit && (b &- a).max() <= limit
+    }
+}
+
+/// What one picture of the page of `drag` shows of the lens: where its area is, in points from the top left of the page, and
+/// how much of the words is hangul inside and hanja outside, and what is neither.
+struct Hold {
+    let time: Double
+    let area: CGPoint
+    let hangul, hanja, other: Double
+
+    /// `bare` is the page without a lens and `read` all of it in hangul. A lens leaves `row` and `column` white.
+    init?(_ page: Page, bare: Page, read: Page, words: [Int], row: Int, column: Int, size: CGSize) {
+        guard let left = (0..<page.width).first(where: { !page.isLike(bare, row * page.width + $0, within: 8) }),
+              let top = (0..<page.height).first(where: { !page.isLike(bare, $0 * page.width + column, within: 8) })
+        else { return nil }
+        time = page.time
+        area = CGPoint(x: left + 5, y: top + 28)
+        let inside = CGRect(origin: area, size: size).insetBy(dx: 2, dy: 2)
+        let around = CGRect(x: left, y: top, width: Int(size.width) + 10, height: Int(size.height) + 33).insetBy(dx: -2, dy: -2)
+        var (new, old, neither, within, without) = (0, 0, 0, 0, 0)
+        for word in words {
+            let point = CGPoint(x: Double(word % page.width) + 0.5, y: Double(word / page.width) + 0.5)
+            let isInside = inside.contains(point)
+            if !isInside && around.contains(point) { continue }
+            let (isNew, isOld) = (page.isLike(read, word), page.isLike(bare, word))
+            if isInside { within += 1; new += isNew ? 1 : 0 } else { without += 1; old += isOld ? 1 : 0 }
+            if !isNew && !isOld { neither += 1 }
+        }
+        hangul = Double(new) / Double(max(within, 1))
+        hanja = Double(old) / Double(max(without, 1))
+        other = Double(neither) / Double(max(within + without, 1))
+    }
+}
 
 /// What one picture of the page shows, in points.
 struct Sight {
@@ -76,9 +156,9 @@ struct Sight {
         }
         self.time = time
         outside = row(2, 300)
-        inside = row(690, 300)
+        inside = row(inner, 300)
         red = (100..<500).count { y in
-            (580..<625).contains { x in
+            (column..<column + 45).contains { x in
                 let pixel = pixel(x, y)
                 return Int(pixel[2]) - Int(pixel[1]) > 100
             }
@@ -86,12 +166,15 @@ struct Sight {
     }
 }
 
-final class Watcher: NSObject, SCStreamOutput, @unchecked Sendable {
+final class Watcher<Sight>: NSObject, SCStreamOutput, @unchecked Sendable {
     private(set) var sights: [Sight] = []
     let queue = DispatchQueue(label: "sights")
+    private let look: (CVPixelBuffer, Double) -> Sight?
+
+    init(_ look: @escaping (CVPixelBuffer, Double) -> Sight?) { self.look = look }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard let pixels = sample.imageBuffer, let sight = Sight(pixels, sample.presentationTimeStamp.seconds) else { return }
+        guard let pixels = sample.imageBuffer, let sight = look(pixels, sample.presentationTimeStamp.seconds) else { return }
         sights.append(sight)
     }
 }
@@ -105,7 +188,8 @@ func run(_ path: String, _ arguments: [String]) -> String {
     return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
 }
 
-/// The windows of the app, as the window server has them, the widest first. Of a lens that is its holder.
+/// The windows of the app, as the window server has them, the widest first. Of a lens that is its holder, since the one that
+/// its hangul is in covers the display and is left out.
 let settingsLevel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
 func windows(of app: Process, at level: NSWindow.Level = .statusBar) -> [(number: Int, frame: CGRect)] {
     let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]]
@@ -116,6 +200,7 @@ func windows(of app: Process, at level: NSWindow.Level = .statusBar) -> [(number
                   frame.height > 30  // not the icon in the menu bar
             else { return nil }
             frame.origin.y = NSScreen.screens[0].frame.maxY - frame.maxY
+            if level == .statusBar && NSScreen.screens.contains(where: { $0.frame == frame }) { return nil }
             return (window[kCGWindowNumber as String] as! Int, frame)
         }
         .sorted { $0.frame.width > $1.frame.width }
@@ -176,8 +261,11 @@ func expect(_ is: Bool, _ what: String) {
     while mode == "hold" && idle() < seconds ?? 30 { try await Task.sleep(for: .milliseconds(200)) }
     let app = Process()
     let screen = NSScreen.main!
-    let frame = CGRect(x: screen.visibleFrame.maxX - 800, y: screen.visibleFrame.minY + 20, width: 780, height: 560)
-    let area = frame.insetBy(dx: mode == "scroll" ? 50 : 10, dy: 10)
+    let margin = ["scroll": CGSize(width: 50, height: 10), "drag": way][mode] ?? CGSize(width: 10, height: 10)
+    let frame = CGRect(
+        x: screen.visibleFrame.maxX - 20 - size.width - 2 * margin.width, y: screen.visibleFrame.minY + 20,
+        width: size.width + 2 * margin.width, height: size.height + 2 * margin.height)
+    let area = frame.insetBy(dx: margin.width, dy: margin.height)
     let page = WKWebView(frame: CGRect(origin: .zero, size: frame.size))
     let window = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     window.level = .floating
@@ -186,7 +274,7 @@ func expect(_ is: Bool, _ what: String) {
     window.orderFrontRegardless()
     page.loadHTMLString(html, baseURL: nil)
     try await Task.sleep(for: .seconds(1))
-    if mode == "scroll" { _ = try await page.evaluateJavaScript(rulers + "; 0") }
+    if let change = ["scroll": rulers, "drag": columns][mode] { _ = try await page.evaluateJavaScript(change + "; 0") }
     try await Task.sleep(for: .seconds(0.5))
 
     let content = try await SCShareableContent.current
@@ -227,6 +315,19 @@ func expect(_ is: Bool, _ what: String) {
         print("\(name): first change \(first.map { "\($0 / .milliseconds(1))" } ?? "none") ms, last \(last / .milliseconds(1)) ms")
         try await save(name)
     }
+    /// All of the page with what is over it.
+    let around = SCStreamConfiguration()
+    around.sourceRect = CGRect(x: frame.minX, y: screen.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
+    (around.width, around.height) = (Int(frame.width) * 2, Int(frame.height) * 2)
+    around.pixelFormat = kCVPixelFormatType_32BGRA
+    around.minimumFrameInterval = .zero
+    around.queueDepth = 8
+    func still() async throws -> Page {
+        let sample = try await SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: around)
+        return Page(sample.imageBuffer!, 0)!
+    }
+    func spent() -> String { run("/bin/ps", ["-o", "time=", "-p", "\(app.processIdentifier)"]).trimmingCharacters(in: .whitespacesAndNewlines) }
+    func median(_ values: [Double]) -> Double { values.isEmpty ? .nan : values.sorted()[values.count / 2] }
     func script(_ source: String) async throws { _ = try? await page.evaluateJavaScript(source + "; 0") }
 
     func hold() async throws {
@@ -329,17 +430,10 @@ func expect(_ is: Bool, _ what: String) {
     }
 
     func scroll() async throws {
-        let around = SCStreamConfiguration()
-        around.sourceRect = CGRect(x: frame.minX, y: screen.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
-        (around.width, around.height) = (Int(frame.width) * 2, Int(frame.height) * 2)
-        around.pixelFormat = kCVPixelFormatType_32BGRA
-        around.minimumFrameInterval = .zero
-        around.queueDepth = 8
-        let watcher = Watcher()
+        let watcher = Watcher(Sight.init)
         let stream = SCStream(filter: filter, configuration: around, delegate: nil)
         try stream.addStreamOutput(watcher, type: .screen, sampleHandlerQueue: watcher.queue)
         try await stream.startCapture()
-        func spent() -> String { run("/bin/ps", ["-o", "time=", "-p", "\(app.processIdentifier)"]).trimmingCharacters(in: .whitespacesAndNewlines) }
         try await Task.sleep(for: .seconds(0.5))
         let still = watcher.queue.sync { watcher.sights.last!.red }
         for step in [2, 8, 20] {
@@ -352,7 +446,6 @@ func expect(_ is: Bool, _ what: String) {
             try await Task.sleep(for: .seconds(2.5))
             let sights = watcher.queue.sync { Array(watcher.sights[from...]) }
             let moves = zip(sights, sights.dropFirst()).filter { $0.outside != $1.outside }.map(\.1)
-            func median(_ values: [Double]) -> Double { values.isEmpty ? .nan : values.sorted()[values.count / 2] }
             func rate(_ place: KeyPath<Sight, Int>) -> Double {
                 let times = zip(sights, sights.dropFirst()).filter { $0[keyPath: place] != $1[keyPath: place] }.map(\.1.time)
                 return times.count < 2 ? 0 : Double(times.count - 1) / (times.last! - times.first!)
@@ -369,6 +462,76 @@ func expect(_ is: Bool, _ what: String) {
         try await stream.stopCapture()
     }
 
+    var bare: Page?
+    func drag() async throws {
+        /// When each step began, how long the app took for it in ms, and where the area of the lens was then.
+        func pull(_ grip: String, _ x: CGFloat, _ y: CGFloat, steps: Int) async throws -> [(time: Double, took: Double, area: CGPoint)] {
+            let log = FileManager.default.currentDirectoryPath + "/target/drag.txt"
+            try? FileManager.default.removeItem(atPath: log)
+            DistributedNotificationCenter.default().postNotificationName(
+                .init("dev.chann.gukhanmun-lens.drag"), object: "\(grip)|\(x)|\(y)|\(steps)|\(log)", deliverImmediately: true)
+            while !FileManager.default.fileExists(atPath: log) { try await Task.sleep(for: .milliseconds(5)) }
+            return try String(contentsOfFile: log, encoding: .utf8).split(separator: "\n").map { line in
+                let part = line.split(separator: " ").map { Double($0)! }
+                return (part[0], part[1], CGPoint(x: part[2] - frame.minX, y: frame.maxY - part[3]))
+            }
+        }
+
+        // The lens at both ends of its way shows nearly all of the page in hangul.
+        _ = try await pull("header", -way.width + 10, way.height - 30, steps: 1)
+        try await settle("drag-left")
+        let (first, from) = (try await still(), windows(of: app)[0].frame.insetBy(dx: 5, dy: 5))
+        _ = try await pull("header", 2 * way.width - 20, -2 * way.height + 40, steps: 1)
+        try await settle("drag-right")
+        let (second, to) = (try await still(), windows(of: app)[0].frame.insetBy(dx: 5, dy: 5))
+        func hole(_ lens: CGRect) -> CGRect { CGRect(x: lens.minX - frame.minX, y: frame.maxY - lens.minY - size.height, width: size.width, height: size.height) }
+        let (left, right) = (hole(from), hole(to))
+        let read = Page(merging: first, in: left, second, in: right)
+        guard let bare else { return }
+        let words = read.values.indices.filter { at in
+            let point = CGPoint(x: at % read.width, y: at / read.width)
+            return (left.contains(point) || right.contains(point)) && !read.isLike(bare, at, within: 96)
+        }
+        let isWhite = { (at: Int) in bare.values[at].min() > 250 }
+        let column = (Int(right.minX) + 9..<Int(left.maxX) - 9).first { x in (0..<bare.height).allSatisfy { isWhite($0 * bare.width + x) } }!
+        let row = (Int(right.minY) + 9..<Int(left.maxY) - 9).first { y in (0..<bare.width).allSatisfy { isWhite(y * bare.width + $0) } }!
+
+        let watcher = Watcher { pixels, time in
+            Page(pixels, time).flatMap { Hold($0, bare: bare, read: read, words: words, row: row, column: column, size: size) }
+        }
+        let stream = SCStream(filter: filter, configuration: around, delegate: nil)
+        try stream.addStreamOutput(watcher, type: .screen, sampleHandlerQueue: watcher.queue)
+        try await stream.startCapture()
+        try await Task.sleep(for: .seconds(0.5))
+        for (name, steps) in [("slow", 100), ("fast", 25)] {
+            for sign in [-1.0, 1] {
+                let (count, before) = (watcher.queue.sync { watcher.sights.count }, spent())
+                Task {
+                    try await Task.sleep(for: .seconds(Double(steps) / 120))
+                    try await save("drag-\(name)")
+                }
+                let pulled = try await pull("header", sign * (2 * way.width - 20), -sign * (2 * way.height - 40), steps: steps)
+                try await Task.sleep(for: .seconds(3))
+                let holds = watcher.queue.sync { Array(watcher.sights[count...]) }
+                let moving = holds.filter { $0.time <= pulled.last!.time }
+                let late = pulled.compactMap { step in holds.first { $0.time > step.time && hypot($0.area.x - step.area.x, $0.area.y - step.area.y) < 2 }.map { ($0.time - step.time) * 1000 } }
+                print(String(
+                    format: "%@ drag: %d steps, %.1f ms of the app each (worst %.1f), the lens is there after %.0f ms (worst %.0f); "
+                        + "%d pictures, hangul inside %.0f%% (worst %.0f%%), hanja outside %.0f%% (worst %.0f%%), neither %.1f%% (worst %.1f%%), CPU \(before) to \(spent())",
+                    name, steps, median(pulled.map(\.took)), pulled.map(\.took).max()!, median(late), late.max() ?? .nan,
+                    moving.count, 100 * median(moving.map(\.hangul)), 100 * (moving.map(\.hangul).min() ?? .nan),
+                    100 * median(moving.map(\.hanja)), 100 * (moving.map(\.hanja).min() ?? .nan),
+                    100 * median(moving.map(\.other)), 100 * (moving.map(\.other).max() ?? .nan)))
+                let settled = holds.first { $0.time > pulled.last!.time && $0.hangul > 0.9 * holds.last!.hangul }
+                print(String(format: "  hangul %.0f ms after the last step", settled.map { ($0.time - pulled.last!.time) * 1000 } ?? .nan))
+            }
+        }
+        try await stream.stopCapture()
+        let pulled = try await pull("side", -300, 0, steps: 30)
+        print(String(format: "side: %.1f ms of the app for a step (worst %.1f)", median(pulled.map(\.took)), pulled.map(\.took).max()!))
+        try await settle("narrow")
+    }
+
     // The app opens the lens where it was last, and the user's own place comes back afterwards.
     let defaults = UserDefaults(suiteName: "dev.chann.gukhanmun-lens")!
     let keys = ["lens", "shortcut.toggle", "shortcut.choose"]
@@ -378,6 +541,16 @@ func expect(_ is: Bool, _ what: String) {
     defaults.set(NSStringFromRect(area), forKey: "lens")
     defaults.synchronize()
     app.executableURL = URL(fileURLWithPath: program)
+    if mode == "drag" { app.environment = ["DYLD_INSERT_LIBRARIES": "target/drag.dylib"] }
+    if mode == "drag" {
+        // A busy Mac takes its time to lay the page out.
+        var last = try await still()
+        repeat {
+            bare = last
+            try await Task.sleep(for: .milliseconds(500))
+            last = try await still()
+        } while last.values != bare!.values
+    }
     try app.run()
     defer {
         app.terminate()
@@ -386,6 +559,7 @@ func expect(_ is: Bool, _ what: String) {
     try await settle("start")
     if mode == "hold" { return try await hold() }
     if mode == "scroll" { return try await scroll() }
+    if mode == "drag" { return try await drag() }
 
     for text in ["國家와 民族의 將來", "金氏의 學校 第三學年"] {
         try await script("document.getElementById('line').textContent = '\(text)'")
