@@ -4,7 +4,7 @@ use std::ops::Range;
 use serde::Serialize;
 
 /// A box in frame pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct Rect {
     pub x: u32,
     pub y: u32,
@@ -19,6 +19,22 @@ impl Rect {
 
     pub fn bottom(&self) -> u32 {
         self.y + self.height
+    }
+
+    pub fn touches(&self, other: &Rect) -> bool {
+        self.common(other).is_some()
+    }
+
+    /// What is in both.
+    pub fn common(&self, other: &Rect) -> Option<Rect> {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let (right, bottom) = (self.right().min(other.right()), self.bottom().min(other.bottom()));
+        (x < right && y < bottom).then(|| Rect {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        })
     }
 
     pub fn scaled(self, scale: u32) -> Rect {
@@ -59,6 +75,16 @@ impl Frame {
 
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         self.row(x..x + 1, y)[0]
+    }
+
+    /// The part of the frame in `rect`.
+    pub fn part(&self, rect: Rect) -> Frame {
+        let rows = (rect.y..rect.bottom()).map(|y| self.row(rect.x..rect.right(), y).as_flattened());
+        Frame {
+            width: rect.width,
+            height: rect.height,
+            bgra: rows.collect::<Vec<_>>().concat(),
+        }
     }
 
     /// The frame at one pixel per point, where `scale` is the pixels per point it has now.
@@ -117,4 +143,7 @@ pub struct Patch {
 pub struct Reading {
     pub rect: Rect,
     pub patches: Vec<Patch>,
+    /// False when the line changed after it was read, and only the words in `patches` still show. Also when it is still
+    /// being read, and there are none.
+    pub is_whole: bool,
 }

@@ -13,18 +13,27 @@ private let reads = DispatchQueue(label: "reads", qos: .userInitiated)
 
 /// The number of the capture that may feed the library and draw. Any other is over.
 let wanted = OSAllocatedUnfairLock(initialState: 0)
-/// The capture whose frame the library got last, which is what everything it shows is about.
-private let followed = OSAllocatedUnfairLock(initialState: 0)
+/// A frame, and the number of the capture that it came from.
+private struct Shot: @unchecked Sendable {
+    let number: Int
+    let picture: CVPixelBuffer?
+}
+
+/// The frame that the library got last, which is what everything it shows is about.
+private let latest = OSAllocatedUnfairLock(initialState: Shot(number: 0, picture: nil))
 /// Whether a lens_read is waiting for its turn. One is enough, since it reads whatever frame is newest by then.
 private let waiting = OSAllocatedUnfairLock(initialState: false)
 
-/// `context` points at a flag that tells the caller something was shown.
+/// `context` points at the `Shot` that lens_follow got, and is null from lens_read. The library makes one call at a time.
 private func show(context: UnsafeMutableRawPointer?, patches: UnsafePointer<LensPatch>?, count: Int) {
-    context?.assumingMemoryBound(to: Bool.self).pointee = true
-    let number = followed.withLock { $0 }
+    let new = context?.assumingMemoryBound(to: Shot.self).pointee
+    let shot = latest.withLock { latest in
+        latest = new ?? latest
+        return latest
+    }
     let copy = UnsafeBufferPointer(start: patches, count: count).map(Patch.init)
     DispatchQueue.main.async {
-        MainActor.assumeIsolated { (NSApp.delegate as? App)?.show(copy, from: number) }
+        MainActor.assumeIsolated { (NSApp.delegate as? App)?.show(copy, on: shot.picture, from: shot.number) }
     }
 }
 
@@ -41,7 +50,8 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
 
     /// Streams the display's own pixels under `area`, without the windows of this app.
     @MainActor func start(area: CGRect, on screen: NSScreen) async throws {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        // The lens is on the screen by now. Asking for all windows takes a second when thousands have piled up.
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         // Without this app in the list the lens would read what it drew, so there is no stream then.
         guard let display = content.displays.first(where: { $0.displayID == screen.number }),
               let own = content.applications.first(where: { $0.processID == getpid() })
@@ -57,8 +67,8 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
         configuration.colorSpaceName = CGColorSpace.sRGB
         configuration.showsCursor = false
         configuration.capturesAudio = false
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
-        configuration.queueDepth = 3
+        configuration.minimumFrameInterval = .zero  // As often as the display changes.
+        configuration.queueDepth = 5  // The lens shows one, and the next is on its way to the screen.
 
         let filter = SCContentFilter(display: display, excludingApplications: [own], exceptingWindows: [])
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
@@ -72,6 +82,7 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
     @MainActor func stop() {
         guard let stream else { return }
         self.stream = nil
+        latest.withLock { $0 = Shot(number: 0, picture: nil) }
         Task { try? await stream.stopCapture() }
     }
 
@@ -83,32 +94,37 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
               let pixels = sample.imageBuffer
         else { return }
 
-        followed.withLock { $0 = number }
         CVPixelBufferLockBaseAddress(pixels, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(pixels) else { return }
-        var shown = false
+        var shot = Shot(number: number, picture: pixels)
+        // The same frame comes again when something else on the display changes, and that can be the lens itself.
+        let isFirst = latest.withLock { $0.number != number }
         lens_follow(
             engine.lens, base.assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRow(pixels),
             UInt32(CVPixelBufferGetWidth(pixels)), UInt32(CVPixelBufferGetHeight(pixels)), UInt32(scale),
-            show, &shown)
+            isFirst, show, &shot)
+        read()
+    }
 
+    /// Reads what is new on the screen, unless a read already waits for its turn.
+    private func read() {
         let queued = waiting.withLock { waiting in
             defer { waiting = true }
             return waiting
         }
         if queued { return }
-        reads.async { [engine] in
+        reads.async { [self] in
             waiting.withLock { $0 = false }
-            var shown = false
-            let read = lens_read(engine.lens, show, &shown)
-            // A call with nothing to read succeeds too, and says nothing about whether reading works.
-            if read && !shown { return }
+            let succeeded = lens_read(engine.lens, show, nil)
+            let number = latest.withLock { $0.number }
             DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    // Nothing to report when the lens that was read is gone.
-                    if followed.withLock({ $0 }) == wanted.withLock({ $0 }) { (NSApp.delegate as? App)?.failed = !read }
-                }
+                MainActor.assumeIsolated { (NSApp.delegate as? App)?.read(number, succeeded: succeeded) }
+            }
+            if succeeded { return }
+            // No frame comes from a screen that stays as it is, so the next try has to come from here.
+            reads.asyncAfter(deadline: .now() + 2) { [self] in
+                if wanted.withLock({ $0 }) == self.number { read() }
             }
         }
     }

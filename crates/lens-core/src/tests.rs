@@ -1,3 +1,6 @@
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
 use crate::*;
 
 const PAPER: [u8; 4] = [248, 250, 252, 255];
@@ -73,6 +76,7 @@ fn reading(frame: &Frame, line: &Line) -> Reading {
     Reading {
         rect: line.rect,
         patches: patches(frame, line, &spans(&line.text)),
+        is_whole: true,
     }
 }
 
@@ -157,11 +161,16 @@ fn reads_a_cut_line_again_when_the_rest_appears() {
     old.height = last.bottom();
     old.bgra.truncate((old.width * old.height * 4) as usize);
 
-    let whole = known.clone();
-    assert_eq!(follow(known.clone(), &old, &old.clone()), whole);
-    let (new, now) = screen(&lines, 40);
-    known = follow(known, &old, &new);
-    assert_eq!(unread(boxes(&now), &known), [now[1].rect]);
+    // A word that the edge cuts has no patch.
+    known[1].patches.clear();
+
+    assert_eq!(follow(known.clone(), &old, &old.clone()), known);
+    // The page scrolled, or the area grew.
+    for top in [40, 60] {
+        let (new, now) = screen(&lines, top);
+        let known = follow(known.clone(), &old, &new);
+        assert_eq!(unread(boxes(&now), &known), [now[1].rect]);
+    }
 }
 
 #[test]
@@ -216,6 +225,18 @@ fn covers_the_hanja_and_no_hangul() {
 }
 
 #[test]
+fn covers_the_ends_of_strokes_on_a_short_line() {
+    let mut frame = frame(200, 60);
+    let line = Line {
+        // Too close, as they can be read.
+        centers: vec![32.0, 46.0],
+        ..write(&mut frame, "國文", 20, 20)
+    };
+    let patches = patches(&frame, &line, &spans("國文"));
+    assert_eq!((patches[0].rect.y, patches[0].rect.bottom()), (19, 21 + SIZE));
+}
+
+#[test]
 fn keeps_the_color_behind_each_word() {
     let mut frame = frame(400, 60);
     let text = "國文과 文化";
@@ -238,6 +259,95 @@ fn keeps_the_color_behind_each_word() {
 }
 
 #[test]
+fn finds_the_colors_of_text_on_a_picture() {
+    let mut frame = frame(400, 60);
+    let text = "國文과 文化";
+    let line = write(&mut frame, text, 20, 20);
+    // No color of the picture is as common as that of the text.
+    for (x, y) in (0..60).flat_map(|y| (0..400).map(move |x| (x, y))) {
+        if frame.pixel(x, y) == PAPER {
+            set(&mut frame, x, y, [(x / 2) as u8, 255 - 3 * y as u8, 250, 255]);
+        }
+    }
+    let patches = patches(&frame, &line, &spans(text));
+    assert_eq!(patches.len(), 2);
+    for patch in patches {
+        assert_eq!(patch.foreground, [BLACK[2], BLACK[1], BLACK[0]]);
+        assert!(patch.background[0] > 200);
+    }
+}
+
+#[test]
+fn takes_no_border_of_a_table_for_the_paper() {
+    for gap in 1..6 {
+        let mut frame = frame(400, 60);
+        let line = write(&mut frame, "人民", 20, 20);
+        for (at, y) in (0..3).flat_map(|at| (0..60).map(move |y| (at, y))) {
+            set(&mut frame, 20 - gap - at, y, BLACK);
+            set(&mut frame, 20 + 2 * SIZE - 1 + gap + at, y, BLACK);
+        }
+        let patches = patches(&frame, &line, &spans("人民"));
+        let colors: Vec<_> = patches.iter().map(|patch| patch.background).collect();
+        assert!(
+            colors
+                .iter()
+                .all(|color| *color == [PAPER[2], PAPER[1], PAPER[0]]),
+            "{gap}: {colors:?}"
+        );
+    }
+}
+
+#[test]
+fn leaves_the_slash_before_a_word() {
+    for width in 4..12 {
+        let mut frame = frame(400, 60);
+        let mut line = write(&mut frame, "國/文", 20, 20);
+        let (slash, next) = (20 + SIZE, 20 + 2 * SIZE);
+        for (x, y) in (0..SIZE).flat_map(|y| (slash..next).map(move |x| (x, y))) {
+            set(&mut frame, x, 20 + y, PAPER);
+        }
+        for y in 0..SIZE {
+            set(
+                &mut frame,
+                slash + 1 + (SIZE - 1 - y) * width / SIZE,
+                20 + y,
+                BLACK,
+            );
+        }
+        // The word follows right behind it, and reading gives a center too far to the left.
+        let word = write(&mut frame, "文", slash + width + 2, 20);
+        line.centers = vec![
+            line.centers[0],
+            (slash + 1 + width / 2) as f32,
+            word.centers[0] - 4.0,
+        ];
+        line.rect.width = word.rect.right() - line.rect.x;
+        let patches = patches(&frame, &line, &spans("國/文"));
+        assert!(
+            patches[1].rect.x > slash + width,
+            "{width}: {:?}",
+            patches[1].rect
+        );
+    }
+}
+
+#[test]
+fn takes_no_half_wide_bracket_for_a_character() {
+    let text: Vec<char> = "「國文」『文化』".chars().collect();
+    let line = Line {
+        rect: Rect {
+            x: 0,
+            y: 0,
+            width: 140,
+            height: 30,
+        },
+        text: text.iter().collect(),
+        centers: vec![5.0, 20.0, 40.0, 55.0, 65.0, 80.0, 100.0, 115.0],
+    };
+    assert_eq!(pitch(&text, &line), 20.0);
+}
+
+#[test]
 fn leaves_what_it_should_not_change() {
     let count = |text: &str, x, y| {
         let mut frame = frame(400, 60);
@@ -252,6 +362,14 @@ fn leaves_what_it_should_not_change() {
     assert_eq!(count("한한한(李琮根)과 國文", 20, 20), 1);
     assert_eq!(count("한한 한한（國文 文化）", 20, 20), 0);
     assert_eq!(count("우리말(國文)", 20, 20), 1);
+    // A menu button, and text that looks like one.
+    assert_eq!(count("三", 20, 20), 0);
+    assert_eq!(count("三 차림표", 20, 20), 0);
+    // Items of a document in hanja are numbered so.
+    assert_eq!(count("三 財政", 20, 20), 2);
+    assert_eq!(count("第三", 20, 20), 1);
+    assert_eq!(count("우리 三", 20, 20), 1);
+    assert_eq!(count("日", 20, 20), 1);
 }
 
 #[test]
@@ -288,4 +406,457 @@ fn halves_a_frame() {
     assert_eq!((half.width, half.height), (2, 1));
     assert_eq!(half.pixel(0, 0), [0, 0, 0, 255]);
     assert_eq!(half.pixel(1, 0), [186, 188, 189, 255]);
+}
+
+/// Fills a square of 24 pixels with something that looks different for every `step`.
+fn spin(frame: &mut Frame, x: u32, y: u32, step: u32) -> Rect {
+    for (dx, dy) in (0..24).flat_map(|dy| (0..24).map(move |dx| (dx, dy))) {
+        let is_ink = (dx * 5 + dy * 3 + step * 7) % 11 < 5;
+        set(frame, x + dx, y + dy, if is_ink { BLACK } else { PAPER });
+    }
+    let (width, height) = (24, 24);
+    Rect { x, y, width, height }
+}
+
+/// The time of frame `n` at 30 frames a second.
+fn at(n: u32) -> Instant {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    *START + Duration::from_secs(1) * n / 30
+}
+
+/// Whether some of `places` is in `rect`.
+fn is_in(places: &[Rect], rect: Rect) -> bool {
+    places.iter().any(|place| place.touches(&rect))
+}
+
+#[test]
+fn reads_what_keeps_moving_once_it_rests() {
+    let (still, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
+    // Also at the edges, where it could pass for something that scrolls in.
+    for top in (0..still.height - 24).step_by(5) {
+        let mut frame = still.clone();
+        let mut screen = Screen::new(at(0));
+        screen.follow(frame.clone(), at(0));
+        let places = screen.take(at(0));
+        assert!(lines.iter().all(|line| is_in(&places, line.rect)));
+        assert_eq!(screen.next(), None);
+
+        let square = spin(&mut frame, 360, top, 0);
+        for n in 1..90 {
+            spin(&mut frame, square.x, square.y, n);
+            screen.follow(frame.clone(), at(n));
+            assert!(screen.take(at(n)).is_empty(), "frame {n}, {top} down");
+        }
+        let rested = screen.next().unwrap();
+        assert!(rested < at(89) + Duration::from_millis(300));
+        let places = screen.take(rested);
+        assert!(is_in(&places, square));
+        assert_eq!(screen.next(), None);
+    }
+}
+
+#[test]
+fn reads_a_change_at_once_while_something_else_moves() {
+    let texts = [["國文의 글", "歷史가 길다"], ["國文의 글", "文化가 길다"]];
+    let mut screen = Screen::new(at(0));
+    for n in 0..90 {
+        let (mut frame, lines) = self::screen(&texts[n as usize / 30 % 2], 60);
+        let square = spin(&mut frame, 360, 90, n);
+        screen.follow(frame, at(n));
+        let places = screen.take(at(n));
+        assert_eq!(is_in(&places, lines[1].rect), n % 30 == 0, "frame {n}");
+        assert_eq!(
+            is_in(&places, lines[0].rect) || is_in(&places, square),
+            n == 0,
+            "frame {n}"
+        );
+    }
+}
+
+#[test]
+fn reads_only_what_scrolls_in() {
+    let mut page = frame(400, 1500);
+    let hanja = ["國", "文", "歷", "史", "化", "大", "韓", "民"];
+    for row in 0..36 {
+        let text: String = (0..8)
+            .map(|at| hanja[(row * 3 + at * (row / 8 + 1)) % 8])
+            .collect();
+        write(&mut page, &text, 20, 20 + 40 * row as u32);
+    }
+    let mut screen = Screen::new(at(0));
+    for n in 0..60 {
+        let rect = Rect {
+            x: 0,
+            y: n * 13,
+            width: 400,
+            height: 300,
+        };
+        let mut frame = page.part(rect);
+        let square = spin(&mut frame, 360, 10, n);
+        screen.follow(frame, at(n));
+        let places = screen.take(at(n));
+        let text = |y: u32, height: u32| Rect {
+            x: 0,
+            y,
+            width: 300,
+            height,
+        };
+        // Every tenth of a second, so that a line is not read anew in every frame.
+        assert_eq!(is_in(&places, text(290, 10)), n % 3 == 0, "frame {n}");
+        assert_eq!(is_in(&places, text(0, 200)), n == 0, "frame {n}");
+        assert_eq!(is_in(&places, square), n == 0, "frame {n}");
+    }
+}
+
+#[test]
+fn reads_a_line_again_when_it_leaves_the_edge() {
+    let mut page = frame(400, 400);
+    let line = write(&mut page, "國文의 글", 20, 276);
+    let part = |y: u32| {
+        page.part(Rect {
+            x: 0,
+            y,
+            width: 400,
+            height: 300,
+        })
+    };
+    for distance in 1..=60 {
+        // It may also scroll while lines are looked for, and while they are read.
+        for scrolls_at in 0..3 {
+            let mut screen = Screen::new(at(0));
+            screen.follow(part(0), at(0));
+            screen.take(at(0));
+            for step in 0..3 {
+                if step == scrolls_at {
+                    screen.follow(part(distance), at(9));
+                }
+                match step {
+                    0 => screen.expect(&[line.rect], &part(0)),
+                    1 => screen.add(vec![reading(&part(0), &line)], &part(0)),
+                    _ => {}
+                }
+            }
+            screen.finish();
+            assert!(screen.known().is_empty());
+            let y = line.rect.y - distance;
+            let now = Rect { y, ..line.rect };
+            assert!(is_in(&screen.take(at(9)), now), "{distance} at {scrolls_at}");
+        }
+    }
+}
+
+#[test]
+fn reads_only_what_scrolls_in_below_a_header_that_stays() {
+    let mut page = frame(400, 900);
+    for row in 0..20 {
+        let text = ["國文의 글", "歷史가 길다", "大韓民國", "民主化"][row % 4];
+        write(&mut page, text, 20, 20 + 40 * row as u32);
+    }
+    let sight = |n: u32| {
+        let (y, height) = (n * 13, 300);
+        let mut sight = page.part(Rect {
+            x: 0,
+            y,
+            width: 400,
+            height,
+        });
+        let header = write(&mut sight, "文化", 300, 10);
+        (sight, header)
+    };
+    let mut screen = Screen::new(at(0));
+    let (first, header) = sight(0);
+    screen.follow(first.clone(), at(0));
+    screen.take(at(0));
+    screen.add(vec![reading(&first, &header)], &first);
+    for n in 1..20 {
+        screen.follow(sight(n).0, at(4 * n));
+        let places = screen.take(at(4 * n));
+        assert!(places.iter().all(|place| place.y > 200), "{n}: {places:?}");
+        assert_eq!(screen.known().len(), 1);
+    }
+}
+
+#[test]
+fn reads_a_word_that_comes_where_the_same_word_was() {
+    let texts = [
+        "國文", "歷史", "大韓", "民國", "文化", "人民", "主權", "憲法", "學校", "日本",
+    ];
+    let rows = |from: usize| {
+        let mut frame = frame(400, 300);
+        let rows = (0..7).flat_map(|row| {
+            let y = 20 + 40 * row as u32;
+            [("合格", 20, y), (texts[from + row], 200, y)]
+        });
+        let lines: Vec<Line> = rows.map(|(text, x, y)| write(&mut frame, text, x, y)).collect();
+        (frame, lines)
+    };
+    let mut screen = Screen::new(at(0));
+    for from in 0..4 {
+        let (frame, lines) = rows(from);
+        screen.follow(frame.clone(), at(9 * from as u32));
+        let places = screen.take(at(9 * from as u32));
+        let found = lines
+            .iter()
+            .filter(|line| places.iter().any(|place| place.touches(&line.rect)));
+        let rects = unread(found.clone().map(|line| line.rect).collect(), screen.known());
+        let new = found.filter(|line| rects.contains(&line.rect));
+        screen.add(new.map(|line| reading(&frame, line)).collect(), &frame);
+        assert_eq!(
+            unread(lines.iter().map(|line| line.rect).collect(), screen.known()),
+            []
+        );
+        assert_eq!(screen.known().len(), lines.len());
+    }
+}
+
+#[test]
+fn reads_again_what_changed_its_color_and_scrolled_while_it_was_read() {
+    let texts = ["國文의 글", "歷史가 길다"];
+    let [(first, lines), (later, now)] = [60, 47].map(|top| screen(&texts, top));
+    let [dim, scrolled] = [&first, &later].map(|frame| paint(frame, |_, pixel| mix(pixel, BLUE, 0.3)));
+    let mut screen = Screen::new(at(0));
+    screen.follow(first.clone(), at(0));
+    screen.take(at(0));
+    screen.expect(&boxes(&lines), &first);
+    screen.follow(dim, at(9));
+    screen.follow(scrolled, at(18));
+    screen.add(lines, &first);
+    screen.finish();
+    let places = screen.take(at(18));
+    assert!(
+        now.iter()
+            .all(|line| screen.known().contains(line) || is_in(&places, line.rect))
+    );
+}
+
+#[test]
+fn reads_anew_what_comes_back_at_the_edge() {
+    let (page, readings) = screen(&["國文의 글"], 60);
+    let height = SIZE + 40;
+    // The ink of the line is at 60 - y, and its patch begins one pixel above.
+    for y in 20..=60 {
+        let rect = Rect {
+            x: 0,
+            y,
+            width: 400,
+            height,
+        };
+        let (rows, top) = (page.part(rect), 56_u32.saturating_sub(y));
+        let line = readings[0].rect;
+        let found = Rect {
+            y: top,
+            height: line.bottom().min(y + height) - y - top,
+            ..line
+        };
+
+        // What the edge cut, or may have cut, does not stand for the line elsewhere.
+        let mut cache = Cache::default();
+        cache.put(
+            &rows,
+            &Reading {
+                rect: found,
+                patches: Vec::new(),
+                is_whole: true,
+            },
+        );
+        let is_cut = y == 60 || y == 20;
+        assert_eq!(cache.get(&page, line).is_none(), is_cut, "{y}");
+
+        cache = Cache::default();
+        cache.put(&page, &readings[0]);
+        let read = cache.get(&rows, found);
+        assert_eq!(read.is_none(), is_cut, "{y}");
+        // A patch past the edge would end this.
+        let dim = paint(&rows, |_, pixel| mix(pixel, BLUE, 0.1));
+        follow(read.into_iter().collect(), &rows, &dim);
+    }
+}
+
+#[test]
+fn reads_what_something_ran_over_now_and_then() {
+    let mut screen = Screen::new(at(0));
+    let times = (0..150).filter(|&n| {
+        let mut frame = frame(400, 300);
+        spin(&mut frame, n * 24 % 376, 200, n);
+        screen.follow(frame, at(n));
+        !screen.take(at(n)).is_empty()
+    });
+    // At the start, where the square comes back every half a second, and every half a second behind it.
+    assert!((2..=25).contains(&times.count()));
+}
+
+#[test]
+fn reads_again_what_changed_while_it_was_read() {
+    let (old, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
+    let (new, now) = screen(&["國文의 글", "文化가 길다"], 60);
+    let mut screen = Screen::new(at(0));
+    screen.follow(old.clone(), at(0));
+    screen.take(at(0));
+    screen.follow(new, at(1));
+    screen.add(lines, &old);
+    assert_eq!(screen.known(), &now[..1]);
+    let places = screen.take(at(30));
+    assert!(is_in(&places, now[1].rect) && !is_in(&places, now[0].rect));
+}
+
+/// `a` with `share` of `b` over it.
+fn mix(a: [u8; 4], b: [u8; 4], share: f32) -> [u8; 4] {
+    std::array::from_fn(|at| (f32::from(a[at]) * (1.0 - share) + f32::from(b[at]) * share).round() as u8)
+}
+
+/// Every pixel of `frame` changed by `change`, which gets its place in the frame too.
+fn paint(frame: &Frame, change: impl Fn(usize, [u8; 4]) -> [u8; 4]) -> Frame {
+    let pixels = frame.bgra.as_chunks().0.iter().enumerate();
+    Frame {
+        bgra: pixels.flat_map(|(at, pixel)| change(at, *pixel)).collect(),
+        ..*frame
+    }
+}
+
+const BLUE: [u8; 4] = [255, 200, 150, 255];
+
+#[test]
+fn keeps_what_it_read_while_the_colors_change() {
+    let (plain, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
+    let mut screen = Screen::new(at(0));
+    screen.follow(plain.clone(), at(0));
+    screen.take(at(0));
+    screen.add(lines.clone(), &plain);
+    for n in 1..90 {
+        let share = (n as f32 / 30.0).sin().abs() * 0.7;
+        let frame = paint(&plain, |_, pixel| mix(pixel, BLUE, share));
+        screen.follow(frame, at(n));
+        assert!(screen.take(at(n)).is_empty(), "frame {n}");
+        let [blue, green, red, _] = mix(PAPER, BLUE, share);
+        let paper = [red, green, blue];
+        for (now, line) in screen.known().iter().zip(&lines) {
+            let colors: Vec<_> = now.patches.iter().map(|patch| patch.background).collect();
+            assert_eq!(colors, vec![paper; line.patches.len()], "frame {n}");
+        }
+        assert_eq!(boxes(screen.known()), boxes(&lines), "frame {n}");
+    }
+}
+
+#[test]
+fn adds_a_line_read_before_the_colors_changed() {
+    let (old, lines) = screen(&["國文의 글"], 60);
+    let mut screen = Screen::new(at(0));
+    screen.follow(paint(&old, |_, pixel| mix(pixel, BLUE, 0.3)), at(0));
+    screen.add(lines.clone(), &old);
+    assert_eq!(boxes(screen.known()), boxes(&lines));
+}
+
+#[test]
+fn forgets_text_that_changed_with_the_colors() {
+    let gray = |value| [value, value, value, 255];
+    let draw = |text: &str| {
+        let mut frame = frame(400, 60);
+        let line = write(&mut frame, text, 20, 20);
+        (frame, line)
+    };
+    let (old, line) = draw("國文의 글");
+    // The edge of a stroke, which covers a quarter of its pixels.
+    let faint = [9, 9, 9, 255];
+    let mut stroke = old.clone();
+    for x in (25..35).filter(|&x| old.pixel(x, 30) == PAPER) {
+        set(&mut stroke, x, 30, faint);
+    }
+    let cases = [
+        (&old, 1),
+        (&stroke, 0),
+        (&draw("文化의 글").0, 0),
+        (&draw("").0, 0),
+    ];
+
+    let red_on_black = ([0, 0, 0, 255], [0, 0, 255, 255]);
+    for (paper, text) in [
+        (PAPER, BLACK),
+        (gray(128), gray(160)),
+        (gray(40), gray(15)),
+        red_on_black,
+    ] {
+        for (at, (new, count)) in cases.iter().enumerate() {
+            for share in [0.0, 0.02, 0.1] {
+                let color = |pixel| match pixel {
+                    PAPER => paper,
+                    BLACK => text,
+                    _ => mix(paper, text, 0.25),
+                };
+                let old = paint(&old, |_, pixel| color(pixel));
+                let new = paint(new, |_, pixel| mix(color(pixel), gray(90), share));
+                let known = follow(vec![reading(&old, &line)], &old, &new);
+                assert_eq!(known.len(), *count, "{at}: {text:?} on {paper:?}, {share}");
+            }
+        }
+    }
+}
+
+#[test]
+fn reads_text_that_slowly_turns_into_other_text() {
+    let (old, lines) = screen(&["國文의 글", "歷史가 길다"], 60);
+    let (new, now) = screen(&["國文의 글", "文化가 길다", "大韓民國"], 60);
+    let mut screen = Screen::new(at(0));
+    screen.follow(old.clone(), at(0));
+    screen.take(at(0));
+    screen.add(lines, &old);
+    let mut unread = vec![false; now.len()];
+    for n in 1..=150 {
+        let share = (n as f32 / 120.0).min(1.0);
+        let pixels = new.bgra.as_chunks().0;
+        screen.follow(paint(&old, |at, pixel| mix(pixel, pixels[at], share)), at(n));
+        let places = screen.take(at(n));
+        for (unread, line) in unread.iter_mut().zip(&now) {
+            // Any reading before this is of a text that can hardly be seen.
+            *unread |= share > 0.5 && is_in(&places, line.rect);
+        }
+    }
+    assert_eq!(boxes(screen.known()), [now[0].rect]);
+    assert_eq!(unread, [false, true, true]);
+}
+
+#[test]
+fn keeps_the_words_around_something_that_moves() {
+    let steps = ["ㄱ 國文의 글과 歷史", "ㄴ 國文의 글과 歷史"];
+    let step = |n: u32| {
+        let (frame, lines) = screen(&[steps[n as usize % 2], "文化가 길다"], 60);
+        (frame, lines)
+    };
+    let (first, lines) = step(0);
+    let mut screen = Screen::new(at(0));
+    screen.follow(first.clone(), at(0));
+    screen.take(at(0));
+    // It has changed by the time it is read.
+    screen.follow(step(1).0, at(1));
+    assert!(screen.shows(lines[0].rect, &first));
+    screen.add(lines.clone(), &first);
+    for n in 2..90 {
+        let patches: Vec<_> = screen.known().iter().map(|line| &line.patches).collect();
+        assert_eq!(patches, [&lines[0].patches, &lines[1].patches], "frame {n}");
+        screen.follow(step(n).0, at(n));
+        assert!(screen.take(at(n)).is_empty(), "frame {n}");
+    }
+
+    // At rest it is read again, in place of the words that were left.
+    let places = screen.take(screen.next().unwrap());
+    assert!(is_in(&places, lines[0].rect));
+    assert_eq!(unread(boxes(&lines), screen.known()), [lines[0].rect]);
+    let (last, now) = step(89);
+    screen.add(vec![now[0].clone()], &last);
+    assert_eq!(unread(boxes(&lines), screen.known()), []);
+    assert_eq!(screen.known().len(), 2);
+}
+
+#[test]
+fn replaces_only_the_word_that_changed() {
+    let (old, mut known) = screen(&["國文의 글과 歷史"], 60);
+    let (new, now) = screen(&["國文의 글과 文化"], 60);
+    known = follow(known, &old, &new);
+    assert_eq!(known[0].patches, now[0].patches[..1]);
+
+    // What is read next ends before the word that is left.
+    let (shorter, now) = screen(&["國文"], 60);
+    let mut left = follow(known.clone(), &new, &shorter);
+    assert_eq!(left[0].patches, known[0].patches);
+    add(&mut left, now.clone());
+    assert_eq!(left, now);
 }

@@ -1,26 +1,32 @@
+use std::ops::Range;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
-use lens_core::{Cache, Frame, Line, Reading, add, follow, patches, unread};
+use lens_core::{Cache, Frame, Line, Reading, Rect, Screen, patches, unread};
 use lens_gukhanmun::Converter;
 use lens_ocr::{Error, Ocr};
 
 /// Lines read before they are shown. Each of the two readers of `Ocr` gets two.
 const STEP: usize = 4;
+/// Points above and below a changed place that are searched for its lines too. The detector does not recognize a line
+/// well when the edge cuts it.
+const CONTEXT: u32 = 48;
 
 /// Reads what is under the lens. One thread follows the screen while another reads it.
 pub struct Lens {
-    screen: Mutex<Screen>,
+    state: Mutex<State>,
+    /// Tells the reader that waits for something to rest that there is a new frame.
+    followed: Condvar,
     engine: Mutex<Engine>,
 }
 
-struct Screen {
-    frame: Arc<Frame>,
+struct State {
+    screen: Screen,
     /// Pixels per point.
     scale: u32,
-    /// The lines of `frame` that have been read.
-    known: Vec<Reading>,
-    is_read: bool,
+    /// Frames that differed from the one before.
+    count: u64,
 }
 
 struct Engine {
@@ -33,18 +39,13 @@ impl Lens {
     pub fn new(program: &Path, readings: &Path) -> Result<Lens, Error> {
         // First, because the models can be loaded only once in a process.
         let converter = Converter::new(program, readings)?;
-        let frame = Frame {
-            width: 0,
-            height: 0,
-            bgra: Vec::new(),
-        };
         Ok(Lens {
-            screen: Mutex::new(Screen {
-                frame: Arc::new(frame),
+            state: Mutex::new(State {
+                screen: Screen::new(Instant::now()),
                 scale: 1,
-                known: Vec::new(),
-                is_read: true,
+                count: 0,
             }),
+            followed: Condvar::new(),
             engine: Mutex::new(Engine {
                 ocr: Ocr::new()?,
                 converter,
@@ -53,12 +54,21 @@ impl Lens {
         })
     }
 
-    /// `bgra` holds rows of `stride` bytes, of which the first `width` pixels count.
-    pub fn follow(&self, bgra: &[u8], stride: usize, width: u32, scale: u32, show: &dyn Fn(&[Reading])) {
+    /// `bgra` holds rows of `stride` bytes, of which the first `width` pixels count. `again` shows also what has not
+    /// changed.
+    pub fn follow(
+        &self,
+        bgra: &[u8],
+        stride: usize,
+        width: u32,
+        scale: u32,
+        again: bool,
+        show: &dyn Fn(&[Reading]),
+    ) {
         let rows = || bgra.chunks_exact(stride).map(|row| &row[..width as usize * 4]);
         let height = rows().len() as u32;
-        let mut screen = lock(&self.screen);
-        let old = &screen.frame;
+        let mut state = lock(&self.state);
+        let old = state.screen.frame();
         // The system sends the same frame again when something else on the display changes.
         let is_same = (old.width, old.height) == (width, height)
             && rows().eq(old.bgra.chunks_exact(width as usize * 4));
@@ -68,88 +78,161 @@ impl Lens {
                 height,
                 bgra: rows().collect::<Vec<_>>().concat(),
             };
-            let known = std::mem::take(&mut screen.known);
-            *screen = Screen {
-                known: follow(known, &screen.frame, &frame),
-                frame: Arc::new(frame),
-                scale,
-                is_read: false,
-            };
+            state.screen.follow(frame, Instant::now());
+            state.scale = scale;
+            state.count += 1;
+            self.followed.notify_one();
         }
-        show(&screen.known);
+        if !is_same || again {
+            show(state.screen.known());
+        }
     }
 
-    /// Reads until nothing on the newest frame is unknown.
+    /// Reads what is at rest on the newest frame. Waits for the rest of it, or for a newer frame.
     pub fn read(&self, show: &dyn Fn(&[Reading])) -> Result<(), Error> {
         let mut engine = lock(&self.engine);
+        let mut state = lock(&self.state);
+        let count = state.count;
         loop {
-            let (frame, scale, known) = {
-                let screen = lock(&self.screen);
-                if screen.is_read {
-                    return Ok(());
+            let now = Instant::now();
+            let places = state.screen.take(now);
+            if !places.is_empty() {
+                // The places are those of this frame.
+                let (frame, known) = (state.screen.frame().clone(), state.screen.known().to_vec());
+                let scale = state.scale;
+                drop(state);
+                let result = self.read_places(&mut engine, &places, &frame, scale, &known, show);
+                state = lock(&self.state);
+                if result.is_err() {
+                    state.screen.put_back(&places, Instant::now());
                 }
-                (screen.frame.clone(), screen.scale, screen.known.clone())
-            };
-            let result = engine.read(&frame, scale, &known, &|new| {
-                let mut screen = lock(&self.screen);
-                let new = follow(new, &frame, &screen.frame);
-                add(&mut screen.known, new);
-                show(&screen.known);
-                Arc::ptr_eq(&frame, &screen.frame)
-            });
-            let mut screen = lock(&self.screen);
-            if Arc::ptr_eq(&frame, &screen.frame) {
-                screen.is_read = true;
+                state.screen.finish();
+                result?;
+                continue;
             }
-            result?;
+            match state.screen.next() {
+                Some(next) if state.count == count => {
+                    let wait = next.saturating_duration_since(now);
+                    let result = self.followed.wait_timeout(state, wait);
+                    state = result.unwrap_or_else(PoisonError::into_inner).0;
+                }
+                _ => return Ok(()),
+            }
         }
     }
-}
 
-impl Engine {
-    /// Hands over the lines of `frame` that are not in `known` a few at a time, until `take` says that the frame is old.
-    fn read(
-        &mut self,
+    /// Reads the lines in `places` of `frame` that are not `known`, a few at a time.
+    fn read_places(
+        &self,
+        engine: &mut Engine,
+        places: &[Rect],
         frame: &Frame,
         scale: u32,
         known: &[Reading],
-        take: &dyn Fn(Vec<Reading>) -> bool,
+        show: &dyn Fn(&[Reading]),
     ) -> Result<(), Error> {
+        let add = |readings| {
+            let mut state = lock(&self.state);
+            state.screen.add(readings, frame);
+            show(state.screen.known());
+        };
         let small = frame.at_1x(scale);
-        let found = self.ocr.find(&small)?;
-        let found = found.into_iter().map(|rect| rect.scaled(scale)).collect();
         let (mut seen, mut new) = (Vec::new(), Vec::new());
-        for rect in unread(found, known) {
-            match self.cache.get(frame, rect) {
+        let lines = unread(engine.find(&small, scale, places)?, known);
+        lock(&self.state).screen.expect(&lines, frame);
+        for rect in lines {
+            match engine.cache.get(frame, rect) {
                 Some(reading) => seen.push(reading),
                 None => new.push(rect),
             }
         }
-        if !seen.is_empty() && !take(seen) {
-            return Ok(());
+        if !seen.is_empty() {
+            add(seen);
         }
         for step in new.chunks(STEP) {
-            let boxes = step.iter().map(|rect| rect.at_1x(scale)).collect();
-            let mut readings = Vec::new();
-            for line in self.ocr.read_lines(&small, boxes)? {
-                let spans = self.converter.spans(&line.text)?;
-                let line = Line {
-                    rect: line.rect.scaled(scale),
-                    centers: line.centers.iter().map(|x| x * scale as f32).collect(),
-                    ..line
-                };
-                let reading = Reading {
-                    rect: line.rect,
-                    patches: patches(frame, &line, &spans),
-                };
-                self.cache.put(frame, &reading);
-                readings.push(reading);
-            }
-            if !take(readings) {
-                break;
+            let mut step = step.to_vec();
+            step.retain(|line| lock(&self.state).screen.shows(*line, frame));
+            if !step.is_empty() {
+                add(engine.read(frame, &small, scale, &step)?);
             }
         }
         Ok(())
+    }
+}
+
+impl Engine {
+    /// The boxes of the lines that touch `places`, which come from the top down.
+    fn find(&mut self, small: &Frame, scale: u32, places: &[Rect]) -> Result<Vec<Rect>, Error> {
+        // Searching the rows between places that are far apart could take longer than all the rest.
+        let mut bands: Vec<Range<u32>> = Vec::new();
+        for place in places {
+            let (top, bottom) = (place.y / scale, place.bottom() / scale);
+            let rows = top.saturating_sub(CONTEXT)..(bottom + CONTEXT).min(small.height);
+            match bands.last_mut() {
+                Some(last) if rows.start <= last.end => last.end = last.end.max(rows.end),
+                _ => bands.push(rows),
+            }
+        }
+
+        let mut lines = Vec::new();
+        for rows in bands {
+            let found = self.ocr.find(&small.part(Rect {
+                x: 0,
+                y: rows.start,
+                width: small.width,
+                height: rows.end - rows.start,
+            }))?;
+            for mut rect in found {
+                rect.y += rows.start;
+                let is_cut = rect.y == rows.start && rows.start > 0
+                    || rect.bottom() == rows.end && rows.end < small.height;
+                let line = rect.scaled(scale);
+                if places.iter().any(|place| place.touches(&line)) {
+                    if is_cut {
+                        let whole = [Rect {
+                            x: 0,
+                            y: 0,
+                            width: small.width,
+                            height: small.height,
+                        }
+                        .scaled(scale)];
+                        let mut all = self.find(small, scale, &whole)?;
+                        all.retain(|line| places.iter().any(|place| place.touches(line)));
+                        return Ok(all);
+                    }
+                    lines.push(line);
+                }
+            }
+        }
+        Ok(lines)
+    }
+
+    /// Reads the lines of `frame` in `boxes`, where `small` is the frame at one pixel per point.
+    fn read(
+        &mut self,
+        frame: &Frame,
+        small: &Frame,
+        scale: u32,
+        boxes: &[Rect],
+    ) -> Result<Vec<Reading>, Error> {
+        let boxes = boxes.iter().map(|rect| rect.at_1x(scale)).collect();
+        let lines = self.ocr.read_lines(small, boxes)?;
+        let readings = lines.into_iter().map(|line| {
+            let spans = self.converter.spans(&line.text)?;
+            let line = Line {
+                rect: line.rect.scaled(scale),
+                centers: line.centers.iter().map(|x| x * scale as f32).collect(),
+                ..line
+            };
+            let reading = Reading {
+                rect: line.rect,
+                patches: patches(frame, &line, &spans),
+                is_whole: true,
+            };
+            self.cache.put(frame, &reading);
+            Ok(reading)
+        });
+        readings.collect()
     }
 }
 

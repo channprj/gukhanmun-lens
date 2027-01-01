@@ -32,6 +32,11 @@ jobs:
       - run: cargo test --workspace --locked
       - if: runner.os == 'macOS'
         run: sh apps/macos/build.sh
+      - if: runner.os == 'macOS'
+        run: |
+          swiftc -wmo -warnings-as-errors -swift-version 6 -target arm64-apple-macosx14.0 \
+            apps/macos/Shortcuts.swift apps/macos/Settings.swift apps/macos/test/shortcuts.swift -o target/shortcuts
+          target/shortcuts
 
   extension:
     # This runner has Chrome where the test looks for it.

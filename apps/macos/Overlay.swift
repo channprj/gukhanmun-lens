@@ -30,77 +30,122 @@ final class OverlayPanel: NSPanel {
         hidesOnDeactivate = false
         canHide = false  // The app hides itself after an alert.
         animationBehavior = .none
+        becomesKeyOnlyIfNeeded = true  // A click on a lens leaves the keyboard to the app below.
         contentView = view
         makeFirstResponder(view)
     }
 
     override var canBecomeKey: Bool { true }
 
-    // The border of a lens at the edge of a screen hangs over it.
+    // A lens keeps to its screen by itself.
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
 }
 
-/// Draws the patches, with a border around the area they are in.
+/// Shows a picture of the screen with the hangul on it.
+///
+/// Hangul alone would follow the text below a few frames late, and stand beside it while the page scrolls.
 final class LensView: NSView {
-    static let border: CGFloat = 2
+    private(set) var patches: [Patch] = []
+    // All boxes are below any word, so that a box never covers the hangul of its neighbor.
+    private let (boxes, words) = (CALayer(), CALayer())
 
-    var scale: CGFloat = 2
-    var patches: [Patch] = [] {
-        didSet { if patches != oldValue { needsDisplay = true } }
+    init() {
+        super.init(frame: .zero)
+        layer = CALayer()
+        wantsLayer = true
+        layer?.sublayers = [boxes, words]
     }
+
+    required init?(coder: NSCoder) { nil }
 
     override var isFlipped: Bool { true }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        // Dark outside and light inside, so that one of the two shows on any content.
-        context.setLineWidth(1)
-        context.setStrokeColor(gray: 0, alpha: 0.6)
-        context.stroke(bounds.insetBy(dx: 0.5, dy: 0.5))
-        context.setStrokeColor(gray: 1, alpha: 0.9)
-        context.stroke(bounds.insetBy(dx: 1.5, dy: 1.5))
-
-        context.clip(to: bounds.insetBy(dx: Self.border, dy: Self.border))
-        let boxes = patches.map { patch in
-            CGRect(
-                x: Self.border + patch.box.minX / scale, y: Self.border + patch.box.minY / scale,
-                width: patch.box.width / scale, height: patch.box.height / scale)
+    /// `picture` is what the `patches` were made for. Without patches the screen itself shows.
+    func show(_ patches: [Patch], on picture: CVPixelBuffer?, scale: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.contents = patches.isEmpty ? nil : picture.flatMap { CVPixelBufferGetIOSurface($0)?.takeUnretainedValue() }
+        if patches != self.patches {
+            self.patches = patches
+            arrange(scale)
         }
-        // All boxes before any text, so that a box never covers the hangul of its neighbor.
-        for (patch, box) in zip(patches, boxes) {
-            context.setFillColor(color(patch.background))
-            context.fill(box)
-        }
-        for (patch, box) in zip(patches, boxes) {
-            write(patch.hangul, in: box, color: color(patch.foreground), context)
-        }
+        CATransaction.commit()
     }
 
-    /// Spreads the characters evenly over the width of the box, and shrinks them when they do not fit.
-    private func write(_ text: String, in box: CGRect, color: CGColor, _ context: CGContext) {
+    /// Words that only moved keep their layers, because drawing text takes too long for every frame.
+    private func arrange(_ scale: CGFloat) {
+        var old = Dictionary(grouping: words.sublayers as? [WordLayer] ?? [], by: \.word)
+        let layers = patches.map { patch in
+            let word = Word(patch, scale)
+            let layer = old[word]?.popLast() ?? WordLayer(word, scale)
+            layer.position = CGPoint(x: patch.box.minX / scale, y: patch.box.minY / scale)
+            layer.box.frame = layer.frame
+            layer.box.backgroundColor = color(patch.background)
+            return layer
+        }
+        words.sublayers = layers
+        boxes.sublayers = layers.map(\.box)
+    }
+}
+
+/// What a word looks like, wherever it is.
+private struct Word: Hashable {
+    let hangul: String
+    let size: CGSize
+    let color: SIMD3<UInt8>
+
+    init(_ patch: Patch, _ scale: CGFloat) {
+        hangul = patch.hangul
+        size = CGSize(width: patch.box.width / scale, height: patch.box.height / scale)
+        color = patch.foreground
+    }
+}
+
+private final class WordLayer: CALayer {
+    let word: Word
+    /// Covers the hanja. It is below all words.
+    let box = CALayer()
+
+    init(_ word: Word, _ scale: CGFloat) {
+        self.word = word
+        super.init()
+        contentsScale = scale
+        bounds.size = word.size
+        anchorPoint = .zero
+        setNeedsDisplay()
+    }
+
+    override init(layer: Any) {
+        word = (layer as! WordLayer).word
+        super.init(layer: layer)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// Spreads the characters evenly over the width of the word, and shrinks them when they do not fit.
+    override func draw(in context: CGContext) {
         func line(_ text: String, _ size: CGFloat) -> CTLine {
             CTLineCreateWithAttributedString(
                 NSAttributedString(
                     string: text,
                     attributes: [
                         .font: NSFont.systemFont(ofSize: size),
-                        NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
+                        NSAttributedString.Key(kCTForegroundColorAttributeName as String): color(word.color),
                     ]))
         }
         func width(_ line: CTLine) -> CGFloat { CTLineGetTypographicBounds(line, nil, nil, nil) }
 
         // The box is the ink of the hanja, which is about 0.9 em tall.
-        var size = box.height / 0.9
-        let natural = width(line(text, size))
-        if natural > box.width { size *= box.width / natural }
+        var size = bounds.height / 0.9
+        let natural = width(line(word.hangul, size))
+        if natural > bounds.width { size *= bounds.width / natural }
 
-        let middle = CTLineGetBoundsWithOptions(line(text, size), .useGlyphPathBounds).midY
-        let step = box.width / CGFloat(text.count)
+        let middle = CTLineGetBoundsWithOptions(line(word.hangul, size), .useGlyphPathBounds).midY
+        let step = bounds.width / CGFloat(word.hangul.count)
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        for (index, character) in text.enumerated() {
+        for (index, character) in word.hangul.enumerated() {
             let glyph = line(String(character), size)
-            context.textPosition = CGPoint(
-                x: box.minX + step * (CGFloat(index) + 0.5) - width(glyph) / 2, y: box.midY + middle)
+            context.textPosition = CGPoint(x: step * (CGFloat(index) + 0.5) - width(glyph) / 2, y: bounds.midY + middle)
             CTLineDraw(glyph, context)
         }
     }

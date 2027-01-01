@@ -47,13 +47,14 @@ pub unsafe extern "C" fn lens_follow(
     width: u32,
     height: u32,
     scale: u32,
+    again: bool,
     show: LensShow,
     context: *mut c_void,
 ) {
     // SAFETY: the caller promises it.
     let bgra = unsafe { slice::from_raw_parts(bgra, stride * height as usize) };
     guard(|| {
-        lens.follow(bgra, stride, width, scale, &|readings| {
+        lens.follow(bgra, stride, width, scale, again, &|readings| {
             // SAFETY: the caller promises it.
             unsafe { hand_over(readings, show, context) }
         });
@@ -144,7 +145,17 @@ mod tests {
         unsafe {
             let height = (bgra.len() / stride) as u32;
             let context = (&raw mut followed).cast();
-            lens_follow(&*lens, bgra.as_ptr(), stride, width, height, 1, keep, context);
+            lens_follow(
+                &*lens,
+                bgra.as_ptr(),
+                stride,
+                width,
+                height,
+                1,
+                true,
+                keep,
+                context,
+            );
             assert!(lens_read(&*lens, keep, (&raw mut read).cast()));
         }
         [followed, read]
@@ -182,6 +193,24 @@ mod tests {
         assert!(all.iter().any(|(_, hangul)| hangul == "희망"), "{all:?}");
         let [followed, read] = calls(lens, &bgra, width);
         assert_eq!((followed.last(), read.len()), (Some(all), 0));
+
+        // The first line also replaces the last one, which has no hanja. Only the rows around it are searched.
+        let row = width as usize * 4;
+        let mut changed = bgra.clone();
+        changed.copy_within(8 * row..30 * row, 197 * row);
+        let [followed, read] = calls(lens, &changed, width);
+        assert_eq!(followed.last(), Some(all));
+        let copied = all
+            .iter()
+            .filter(|(y, _)| *y < 30)
+            .map(|(y, hangul)| (y + 189, hangul.clone()));
+        let (mut now, mut expected) = (read.concat(), all.clone());
+        expected.extend(copied);
+        now.sort();
+        expected.sort();
+        assert!(expected.len() > all.len());
+        assert_eq!(now, expected);
+        calls(lens, &bgra, width);
 
         // Scrolled, the words that are still whole move at once.
         let scrolled = &bgra[5 * width as usize * 4..];
