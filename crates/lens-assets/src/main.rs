@@ -1,5 +1,6 @@
-//! Puts the WebAssembly converter and its dictionary where the Chrome extension loads them.
+//! Puts the WebAssembly converter and its dictionaries where the Chrome extension loads them.
 
+use std::fs;
 use std::path::Path;
 
 fn main() {
@@ -19,5 +20,8 @@ fn main() {
             lens_assets::unpack(&lens_assets::locked(archive), &format!("package/{file}"), &vendor);
         }
     }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let readings = "crates/lens-gukhanmun/readings.gukfst";
+    fs::copy(root.join(readings), vendor.join("readings.gukfst")).expect(readings);
     println!("{}", vendor.canonicalize().expect("vendor").display());
 }
