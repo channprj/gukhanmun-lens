@@ -11,7 +11,7 @@ const INK: u8 = 24;
 
 pub struct Marks {
     rect: Rect,
-    /// How much the pixels of each column differ, in the color where they do most.
+    /// How much the pixels of each column differ, in the color where they do most. An underline does not count.
     pub contrast: Vec<u8>,
     /// How wide a full character is, when the line is a column that lies on its side.
     pub size: f32,
@@ -39,15 +39,42 @@ fn contrast(a: [u8; 4], b: [u8; 4]) -> u8 {
     (0..3).map(|at| a[at].abs_diff(b[at])).max().unwrap_or(0)
 }
 
+/// How far it is from each character that counts to the next, the least first.
+fn steps(seen: &[Seen], counts: impl Fn(&Seen) -> bool) -> Vec<f32> {
+    let pairs = seen.array_windows().filter(|[a, b]| counts(a) && counts(b));
+    let mut steps: Vec<f32> = pairs.map(|[a, b]| b.center - a.center).collect();
+    steps.sort_by(f32::total_cmp);
+    steps
+}
+
 impl Marks {
     pub fn new(frame: &Frame, rect: Rect) -> Marks {
         let width = rect.width as usize;
         let (mut low, mut high) = (vec![[u8::MAX; 4]; width], vec![[0; 4]; width]);
+        // One color that is longer than any stroke is the paper, or an underline when there is paper above it.
+        let long = rect.height as usize * 3 / 2;
+        let mut papers = vec![None; width];
         for y in rect.y..rect.bottom() {
             let row = frame.row(rect.x..rect.right(), y);
-            for ((pixel, low), high) in row.iter().zip(&mut low).zip(&mut high) {
-                for ((value, low), high) in pixel.iter().zip(low).zip(high) {
-                    (*low, *high) = ((*low).min(*value), (*high).max(*value));
+            let mut start = 0;
+            for run in row.chunk_by(|a, b| a == b) {
+                let columns = start..start + run.len();
+                start = columns.end;
+                if run.len() >= long {
+                    let papers = &mut papers[columns.clone()];
+                    let paper = papers[run.len() / 2].unwrap_or(run[0]);
+                    papers
+                        .iter_mut()
+                        .for_each(|paper| *paper = paper.or(Some(run[0])));
+                    if contrast(paper, run[0]) > INK {
+                        continue;
+                    }
+                }
+                for ((pixel, low), high) in run.iter().zip(&mut low[columns.clone()]).zip(&mut high[columns])
+                {
+                    for ((value, low), high) in pixel.iter().zip(low).zip(high) {
+                        (*low, *high) = ((*low).min(*value), (*high).max(*value));
+                    }
                 }
             }
         }
@@ -67,9 +94,7 @@ impl Marks {
         marks.size = marks.measure(turned);
         // The model does not see well where bars are.
         let is_known = |seen: &Seen| is_full(seen.char) && !is_bar(seen.char);
-        let pairs = seen.array_windows().filter(|[a, b]| is_known(a) && is_known(b));
-        let mut steps: Vec<f32> = pairs.map(|[a, b]| b.center - a.center).collect();
-        steps.sort_by(f32::total_cmp);
+        let steps = steps(seen, is_known);
         let step = steps.get(steps.len() / 2).unwrap_or(&marks.size);
         marks.step = step.clamp(marks.size, marks.size * 2.0);
         marks
@@ -198,17 +223,25 @@ impl Marks {
     /// characters that stand as close as any others, which splits words: 大統 領 reads as 대통 영.
     pub fn space(&self, seen: Vec<Seen>) -> Vec<Seen> {
         let pitch = self.pitch(&seen);
+        let step = if self.is_column {
+            Some(self.step)
+        } else {
+            let steps = steps(&seen, |seen| is_hanja(seen.char));
+            // In a short title nearly half of them can have a space between them.
+            steps.get(steps.len() / 3).copied()
+        };
         // How far apart the two stand, in characters.
         let room = |left: Seen, right: Seen| {
             let gaps = self.gaps(left.center as u32..right.center as u32 + 1);
             let gap = gaps.iter().map(|gap| gap.len()).max().unwrap_or(0) as f32 / pitch;
-            if !self.is_column {
+            let Some(step) = step.filter(|_| self.is_column || is_hanja(left.char) && is_hanja(right.char))
+            else {
                 return gap;
-            }
-            // All characters of a column take as much of it, whatever they fill: 一 has as much room above and below it as
-            // there is in a space. Where others are is known to a tenth of one.
-            let more = (right.center - left.center) / self.step - 0.93;
-            if is_bar(left.char) || is_bar(right.char) {
+            };
+            // All hanja take as much of a row, and all characters of a column, whatever they fill: 日 has nearly as much
+            // room beside it as there is in a space. Where they are is known to a tenth of one.
+            let more = (right.center - left.center) / step - 0.93;
+            if self.is_column && (is_bar(left.char) || is_bar(right.char)) {
                 more
             } else {
                 gap.min(more + 0.1)
@@ -329,6 +362,29 @@ mod tests {
     }
 
     #[test]
+    fn sees_no_ink_in_an_underline() {
+        // Two strokes, and a line below the first and what is right of it. Below that is paper again.
+        let (paper, ink) = ([255; 4], [0, 0, 0, 255]);
+        let color = |x: u32, y: u32| match y {
+            0 if x == 2 || x == 10 => ink,
+            2 if x < 8 => ink,
+            _ => paper,
+        };
+        let frame = Frame {
+            x: 0,
+            y: 0,
+            width: 16,
+            height: 4,
+            bgra: (0..4)
+                .flat_map(|y| (0..16).flat_map(move |x| color(x, y)))
+                .collect(),
+        };
+        let contrast = Marks::new(&frame, frame.rect()).contrast;
+        let ink: Vec<usize> = (0..16).filter(|x| contrast[*x] > INK).collect();
+        assert_eq!(ink, [2, 10]);
+    }
+
+    #[test]
     fn puts_spaces_where_there_is_room() {
         // 大統領의 國會, with 16 pixels for each character and 5 for the space.
         let ink = [1..15, 17..31, 33..47, 49..63, 70..84, 86..100];
@@ -338,6 +394,14 @@ mod tests {
             text(marks.space(seen("大統 領의國會", &centers))),
             "大統領의 國會"
         );
+    }
+
+    #[test]
+    fn puts_no_space_around_a_narrow_hanja() {
+        // 二三日 本國, where 日 fills half of its place.
+        let marks = marks(86, &[1..15, 17..31, 37..43, 54..68, 70..84]);
+        let centers = [8, 24, 40, 61, 77];
+        assert_eq!(text(marks.space(seen("二三日本國", &centers))), "二三日 本國");
     }
 
     #[test]
