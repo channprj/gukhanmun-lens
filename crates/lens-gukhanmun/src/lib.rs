@@ -2,6 +2,7 @@
 
 mod date;
 mod process;
+mod variant;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -41,6 +42,7 @@ impl Converter {
             .chars()
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
+        variant::write_as_usual(&mut text);
         let mut dates = date::write_in_digits(&mut text);
         dates.extend(date::write_units(&mut text));
 
