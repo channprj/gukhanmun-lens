@@ -122,31 +122,34 @@ private final class WordLayer: CALayer {
 
     required init?(coder: NSCoder) { nil }
 
-    /// Spreads the characters evenly over the width of the word, and shrinks them when they do not fit.
+    /// Spreads the characters evenly over the width of the word, and shrinks them when they do not fit. The text is laid out
+    /// once, because hundreds of words can come at a time.
     override func draw(in context: CGContext) {
-        func line(_ text: String, _ size: CGFloat) -> CTLine {
-            CTLineCreateWithAttributedString(
-                NSAttributedString(
-                    string: text,
-                    attributes: [
-                        .font: NSFont.systemFont(ofSize: size),
-                        NSAttributedString.Key(kCTForegroundColorAttributeName as String): color(word.color),
-                    ]))
-        }
-        func width(_ line: CTLine) -> CGFloat { CTLineGetTypographicBounds(line, nil, nil, nil) }
-
         // The box is the ink of the hanja, which is about 0.9 em tall.
-        var size = bounds.height / 0.9
-        let natural = width(line(word.hangul, size))
-        if natural > bounds.width { size *= bounds.width / natural }
+        let line = CTLineCreateWithAttributedString(
+            NSAttributedString(
+                string: word.hangul,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: bounds.height / 0.9),
+                    NSAttributedString.Key(kCTForegroundColorAttributeName as String): color(word.color),
+                ]))
+        let scale = min(1, bounds.width / CTLineGetTypographicBounds(line, nil, nil, nil))
+        let middle = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).midY
+        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
+        let step = bounds.width / CGFloat(runs.reduce(0) { $0 + CTRunGetGlyphCount($1) })
 
-        let middle = CTLineGetBoundsWithOptions(line(word.hangul, size), .useGlyphPathBounds).midY
-        let step = bounds.width / CGFloat(word.hangul.count)
-        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        for (index, character) in word.hangul.enumerated() {
-            let glyph = line(String(character), size)
-            context.textPosition = CGPoint(x: step * (CGFloat(index) + 0.5) - width(glyph) / 2, y: bounds.midY + middle)
-            CTLineDraw(glyph, context)
+        context.translateBy(x: step / 2, y: bounds.midY)
+        context.scaleBy(x: scale, y: -scale)
+        for run in runs {
+            for glyph in 0..<CTRunGetGlyphCount(run) {
+                let range = CFRange(location: glyph, length: 1)
+                var (place, advance) = (CGPoint.zero, CGSize.zero)
+                CTRunGetPositions(run, range, &place)
+                CTRunGetAdvances(run, range, &advance)
+                context.textPosition = CGPoint(x: -place.x - advance.width / 2, y: -middle)
+                CTRunDraw(run, context, range)
+                context.translateBy(x: step / scale, y: 0)
+            }
         }
     }
 }
