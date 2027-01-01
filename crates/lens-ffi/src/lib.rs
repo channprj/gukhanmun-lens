@@ -47,13 +47,14 @@ pub unsafe extern "C" fn lens_follow(
     width: u32,
     height: u32,
     scale: u32,
+    again: bool,
     show: LensShow,
     context: *mut c_void,
 ) {
     // SAFETY: the caller promises it.
     let bgra = unsafe { slice::from_raw_parts(bgra, stride * height as usize) };
     guard(|| {
-        lens.follow(bgra, stride, width, scale, &|readings| {
+        lens.follow(bgra, stride, width, scale, again, &|readings| {
             // SAFETY: the caller promises it.
             unsafe { hand_over(readings, show, context) }
         });
@@ -144,7 +145,17 @@ mod tests {
         unsafe {
             let height = (bgra.len() / stride) as u32;
             let context = (&raw mut followed).cast();
-            lens_follow(&*lens, bgra.as_ptr(), stride, width, height, 1, keep, context);
+            lens_follow(
+                &*lens,
+                bgra.as_ptr(),
+                stride,
+                width,
+                height,
+                1,
+                true,
+                keep,
+                context,
+            );
             assert!(lens_read(&*lens, keep, (&raw mut read).cast()));
         }
         [followed, read]

@@ -54,8 +54,17 @@ impl Lens {
         })
     }
 
-    /// `bgra` holds rows of `stride` bytes, of which the first `width` pixels count.
-    pub fn follow(&self, bgra: &[u8], stride: usize, width: u32, scale: u32, show: &dyn Fn(&[Reading])) {
+    /// `bgra` holds rows of `stride` bytes, of which the first `width` pixels count. `again` shows also what has not
+    /// changed.
+    pub fn follow(
+        &self,
+        bgra: &[u8],
+        stride: usize,
+        width: u32,
+        scale: u32,
+        again: bool,
+        show: &dyn Fn(&[Reading]),
+    ) {
         let rows = || bgra.chunks_exact(stride).map(|row| &row[..width as usize * 4]);
         let height = rows().len() as u32;
         let mut state = lock(&self.state);
@@ -74,7 +83,9 @@ impl Lens {
             state.count += 1;
             self.followed.notify_one();
         }
-        show(state.screen.known());
+        if !is_same || again {
+            show(state.screen.known());
+        }
     }
 
     /// Reads what is at rest on the newest frame. Waits for the rest of it, or for a newer frame.

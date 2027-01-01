@@ -27,9 +27,10 @@ typedef void (*LensShow)(void *_Nullable context, const LensPatch *_Nullable pat
 Lens *_Nullable lens_new(const char *_Nonnull program, const char *_Nonnull readings);
 
 /// Takes a new frame and shows what is already known about it, in milliseconds. `bgra` holds `height` rows of `stride`
-/// bytes, and `scale` is the number of pixels per point, 1 or 2. Call it from one thread.
+/// bytes, and `scale` is the number of pixels per point, 1 or 2. A frame that is the same as the last one shows nothing
+/// unless `again` is set. Call it from one thread.
 void lens_follow(Lens *_Nonnull lens, const uint8_t *_Nonnull bgra, size_t stride, uint32_t width, uint32_t height,
-                 uint32_t scale, LensShow _Nonnull show, void *_Nullable context);
+                 uint32_t scale, bool again, LensShow _Nonnull show, void *_Nullable context);
 
 /// Reads the lines of the newest frame that are not known yet and shows them as they are read. Call it from a second
 /// thread after every `lens_follow`; it returns at once when there is nothing to read. What keeps moving is read once it

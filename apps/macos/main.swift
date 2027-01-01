@@ -10,50 +10,56 @@ extension NSScreen {
     }
 }
 
-/// `area` cut to the screen that holds most of it, in whole points. Nil when too little is left.
-private func fit(_ area: CGRect) -> (CGRect, NSScreen)? {
-    func overlap(_ screen: NSScreen) -> CGFloat {
-        let common = screen.frame.intersection(area)
-        return common.width * common.height
+/// `area` cut to the screen that holds most of it, and made large enough for a lens. Nil when it is on no screen.
+@MainActor private func fit(_ area: CGRect) -> CGRect? {
+    func share(_ screen: NSScreen) -> CGFloat {
+        let cut = screen.frame.intersection(area)
+        return cut.width * cut.height
     }
-    guard let screen = NSScreen.screens.max(by: { overlap($0) < overlap($1) }) else { return nil }
-    let cut = area.integral.intersection(screen.frame)
-    return cut.width >= 40 && cut.height >= 20 ? (cut, screen) : nil
+    guard let screen = NSScreen.screens.max(by: { share($0) < share($1) }), share(screen) > 0 else { return nil }
+    let room = screen.room
+    // An area at the top of the screen can be all where the header has to be.
+    let cut = room.intersects(area) ? room.intersection(area) : area
+    let size = CGSize(width: max(cut.width, LensWindow.least.width), height: max(cut.height, LensWindow.least.height))
+    return Sides().move(CGRect(origin: cut.origin, size: size), x: 0, y: 0, in: room)
 }
 
 @MainActor final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private struct Placed {
-        var area: CGRect
+    private struct Lens {
+        let window: LensWindow
+        var display: CGDirectDisplayID
         var screen: CGRect
         var scale: CGFloat
-        let display: CGDirectDisplayID
-        let panel: OverlayPanel
-        let view: LensView
         var capture: Capture?
     }
 
     private let defaults = UserDefaults.standard
     private var status: NSStatusItem?
     private var selection: [OverlayPanel] = []
-    private var lens: Placed?
+    private var lens: Lens?
+    /// The lens of a display that went away. It comes back with the display.
+    private var away: Lens?
     private var engine: Task<Engine?, Never>?
-    var failed = false
 
-    private let failure = NSMenuItem(title: "글자를 읽지 못했습니다", action: nil, keyEquivalent: "")
-    private let chooser = NSMenuItem(title: "", action: #selector(choose), keyEquivalent: "")
-    private let remover = NSMenuItem(title: "렌즈 치우기", action: #selector(putAway), keyEquivalent: "")
+    private lazy var shortcuts = Shortcuts { [weak self] action in
+        switch action {
+        case .toggle: self?.toggle()
+        case .choose: self?.choose()
+        }
+    }
+    private lazy var settings = SettingsWindow(shortcuts: shortcuts)
+
+    private let switcher = NSMenuItem(title: "", action: #selector(toggle), keyEquivalent: "")
+    private let chooser = NSMenuItem(title: Action.choose.title, action: #selector(choose), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "text.viewfinder", accessibilityDescription: "Gukhanmun Lens")
         let menu = NSMenu()
         menu.delegate = self
-        menu.autoenablesItems = false
-        failure.isEnabled = false
-        chooser.target = self
-        remover.target = self
         menu.items = [
-            failure, chooser, remover, .separator(),
+            switcher, chooser, .separator(),
+            NSMenuItem(title: "설정…", action: #selector(openSettings), keyEquivalent: ","), .separator(),
             NSMenuItem(title: "끝내기", action: #selector(NSApplication.terminate), keyEquivalent: ""),
         ]
         item.menu = menu
@@ -63,55 +69,81 @@ private func fit(_ area: CGRect) -> (CGRect, NSScreen)? {
             self, selector: #selector(screensChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
 
-        // UserDefaults takes `-lens "{{x, y}, {width, height}}"` for a broken property list and drops it.
-        let argument = CommandLine.arguments.drop { $0 != "-lens" }.dropFirst().first
-        if let (area, screen) = (argument ?? defaults.string(forKey: "lens")).flatMap({ fit(NSRectFromString($0)) }) {
-            if mayRecord() { place(area, on: screen) }
-        } else {
-            choose()
-        }
+        _ = shortcuts  // They work from here on.
+        openLens()
+    }
+
+    /// Opening the app again while it runs asks for the lens too.
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if lens == nil && selection.isEmpty { openLens() }
+        return false
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        failure.isHidden = !failed
-        chooser.title = lens == nil ? "영역 선택" : "영역 다시 선택"
-        remover.isEnabled = lens != nil
+        switcher.title = lens == nil ? "렌즈 켜기" : "렌즈 끄기"
+        for (item, action) in [(switcher, Action.toggle), (chooser, .choose)] {
+            item.keyEquivalent = shortcuts[action]?.keyEquivalent ?? ""
+            item.keyEquivalentModifierMask = shortcuts[action]?.keyEquivalentModifierMask ?? []
+        }
     }
+
+    @objc func openSettings() { settings.show() }
 
     // MARK: - Choosing an area
 
     @objc private func choose() {
-        guard selection.isEmpty, mayRecord() else { return }
+        if !selection.isEmpty { return chose(nil) }
+        guard mayRecord() else { return }
         selection = NSScreen.screens.map { screen in
             let view = SelectionView { [weak self] area in self?.chose(area) }
             return OverlayPanel(frame: screen.frame, level: .screenSaver, view: view)
         }
         selection.forEach { $0.orderFrontRegardless() }
         // A panel that does not activate its app gets the keyboard and leaves the other app in front.
-        (selection.first { $0.frame.contains(NSEvent.mouseLocation) } ?? selection.first)?.makeKey()
+        (selection.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? selection.first)?.makeKey()
     }
 
     private func chose(_ area: CGRect?) {
         selection.forEach { $0.orderOut(nil) }
         selection = []
-        guard let (area, screen) = area.flatMap(fit) else { return }
-        defaults.set(NSStringFromRect(area), forKey: "lens")
-        place(area, on: screen)
+        if let area = area.flatMap(fit) { place(area) }
     }
 
     // MARK: - The lens
 
-    private func place(_ area: CGRect, on screen: NSScreen) {
-        remove()
-        let view = LensView()
-        view.scale = screen.backingScaleFactor
-        let frame = area.insetBy(dx: -LensView.border, dy: -LensView.border)
-        let panel = OverlayPanel(frame: frame, level: .statusBar, view: view)
-        panel.ignoresMouseEvents = true
-        panel.orderFrontRegardless()
-        lens = Placed(
-            area: area, screen: screen.frame, scale: screen.backingScaleFactor, display: screen.number,
-            panel: panel, view: view)
+    @objc private func toggle() {
+        if !selection.isEmpty { return chose(nil) }
+        if lens == nil { openLens() } else { closeLens() }
+    }
+
+    /// Puts the lens where it was last. Without such a place the user chooses one.
+    private func openLens() {
+        guard let area = defaults.string(forKey: "lens").flatMap({ fit(NSRectFromString($0)) }) else { return choose() }
+        if mayRecord() { place(area) }
+    }
+
+    @objc func closeLens() {
+        endCapture()
+        lens?.window.close()
+        (lens, away) = (nil, nil)
+    }
+
+    private func place(_ area: CGRect) {
+        closeLens()
+        let window = LensWindow(
+            area: area, taken: { [weak self] in self?.endCapture() }, dropped: { [weak self] in self?.settle() })
+        lens = Lens(window: window, display: 0, screen: .zero, scale: 1)
+        settle()
+    }
+
+    /// Remembers where the lens is and reads what is under it there.
+    private func settle() {
+        guard var lens, case let area = lens.window.area,
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: area.midX, y: area.midY)) })
+        else { return }
+        defaults.set(NSStringFromRect(area), forKey: "lens")
+        (lens.display, lens.screen, lens.scale) = (screen.number, screen.frame, screen.backingScaleFactor)
+        self.lens = lens
         capture()
     }
 
@@ -123,20 +155,9 @@ private func fit(_ area: CGRect) -> (CGRect, NSScreen)? {
         }
         lens?.capture?.stop()
         lens?.capture = nil
-        lens?.view.patches = []
-        failed = false
+        lens?.window.show([], on: nil, scale: 1)
+        lens?.window.status = .reading
         return number
-    }
-
-    private func remove() {
-        endCapture()
-        lens?.panel.orderOut(nil)
-        lens = nil
-    }
-
-    @objc private func putAway() {
-        remove()
-        defaults.removeObject(forKey: "lens")
     }
 
     private func capture() {
@@ -144,7 +165,7 @@ private func fit(_ area: CGRect) -> (CGRect, NSScreen)? {
         Task {
             guard let engine = await load() else {
                 guard lens != nil else { return }
-                remove()
+                closeLens()
                 alert("글자를 읽을 준비를 하지 못했습니다", "Gukhanmun Lens를 다시 설치해 주세요.")
                 return
             }
@@ -154,7 +175,7 @@ private func fit(_ area: CGRect) -> (CGRect, NSScreen)? {
             let capture = Capture(number: number, engine: engine, scale: Int(lens.scale))
             self.lens?.capture = capture
             do {
-                try await capture.start(area: lens.area, on: screen)
+                try await capture.start(area: lens.window.area, on: screen)
             } catch {
                 stopped(number, error)
             }
@@ -174,17 +195,24 @@ private func fit(_ area: CGRect) -> (CGRect, NSScreen)? {
         return loaded
     }
 
-    func show(_ patches: [Patch], from number: Int) {
-        if number == wanted.withLock({ $0 }) { lens?.view.patches = patches }
+    func show(_ patches: [Patch], on picture: CVPixelBuffer?, from number: Int) {
+        guard number == wanted.withLock({ $0 }), let lens else { return }
+        lens.window.show(patches, on: picture, scale: lens.scale)
+    }
+
+    /// A read of the capture `number` ended. It succeeds too when there was nothing to read.
+    func read(_ number: Int, succeeded: Bool) {
+        guard number == wanted.withLock({ $0 }), let window = lens?.window else { return }
+        window.status = !succeeded ? .failed : window.isEmpty ? .empty : .shown
     }
 
     func stopped(_ number: Int, _ error: any Error) {
         guard number == wanted.withLock({ $0 }), lens != nil else { return }
         switch (error as? SCStreamError)?.code {
         case .userStopped:
-            putAway()
+            closeLens()
         case .userDeclined:
-            remove()
+            closeLens()
             askForAccess()
         default:  // Sleep, a change of display, and the like pass.
             let next = endCapture()
@@ -197,13 +225,17 @@ private func fit(_ area: CGRect) -> (CGRect, NSScreen)? {
 
     @objc private func screensChanged() {
         if !selection.isEmpty { chose(nil) }
-        guard let lens else { return }
-        guard let screen = NSScreen.screens.first(where: { $0.number == lens.display }) else { return remove() }
-        if screen.frame == lens.screen && screen.backingScaleFactor == lens.scale { return }
+        guard let last = lens ?? away else { return }
+        guard let screen = NSScreen.screens.first(where: { $0.number == last.display }) else {
+            closeLens()
+            away = last
+            return
+        }
+        if lens != nil && screen.frame == last.screen && screen.backingScaleFactor == last.scale { return }
         // The same place on the display, wherever the display is now.
-        let moved = lens.area.offsetBy(dx: screen.frame.minX - lens.screen.minX, dy: screen.frame.maxY - lens.screen.maxY)
-        guard let (area, screen) = fit(moved) else { return remove() }
-        place(area, on: screen)
+        let moved = last.window.area.offsetBy(
+            dx: screen.frame.minX - last.screen.minX, dy: screen.frame.maxY - last.screen.maxY)
+        if let area = fit(moved) { place(area) } else { closeLens() }
     }
 
     // MARK: - Alerts
@@ -231,11 +263,12 @@ private func fit(_ area: CGRect) -> (CGRect, NSScreen)? {
 
     /// True when the first button was chosen.
     @discardableResult private func alert(_ message: String, _ detail: String, buttons: [String] = ["확인"]) -> Bool {
+        if NSApp.modalWindow != nil { return false }  // The shortcuts work while an alert is open.
         let alert = NSAlert()
         alert.messageText = message
         alert.informativeText = detail
         buttons.forEach { alert.addButton(withTitle: $0) }
-        alert.window.level = .floating
+        alert.window.level = .overLens
         NSApp.activate()
         let first = alert.runModal() == .alertFirstButtonReturn
         NSApp.hide(nil)  // Gives the keyboard back to the app that had it.
