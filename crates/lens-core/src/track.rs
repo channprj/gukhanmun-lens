@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use crate::patch::{INK, ink, is_cut};
+use crate::patch::{INK, ink, is_cut, near_edges};
 use crate::sight::Sight;
 use crate::tint::recolor;
 use crate::{Frame, Patch, Reading, Rect};
@@ -70,12 +70,21 @@ pub fn follow(
             true
         });
 
-        // The edge of the frame can cut a line that touches it, and now the rest of the line may be there.
+        // The edge of the frame can cut a line that touches it, and now the rest of the line may be there. The top and the
+        // bottom cut every word of it.
         let lower = |edge: u32| i64::from(edge) + i64::from(shift);
-        let is_higher = reading.rect.y == was.y && lower(was.y) > i64::from(all.y)
-            || reading.rect.bottom() + 1 >= was.bottom() && lower(was.bottom()) < i64::from(all.bottom());
-        let is_longer = reading.rect.x == was.x && was.x > all.x
-            || reading.rect.right() + 1 >= was.right() && was.right() < all.right();
+        let [is_above, is_below] = [
+            lower(was.y) > i64::from(all.y),
+            lower(was.bottom()) < i64::from(all.bottom()),
+        ];
+        let is_higher =
+            reading.rect.y == was.y && is_above || reading.rect.bottom() + 1 >= was.bottom() && is_below;
+        // A side can cut a character where it is blank, and the box begins after that.
+        let [left, right, top, bottom] = near_edges(reading.rect, was, reading.rect.height / 4);
+        let is_longer = left && was.x > all.x
+            || right && was.right() < all.right()
+            || top && is_above
+            || bottom && is_below;
         if reading.is_whole && is_higher {
             return None;
         }
@@ -171,7 +180,7 @@ impl Cache {
 /// a slightly different box in every frame. None when the edge may have cut it, because what was read is not all of it then.
 fn key(frame: &Frame, rect: Rect) -> Option<(u64, Rect)> {
     let ink = ink(frame, rect, frame.pixel(rect.x, rect.y), INK)?;
-    if is_cut(ink, frame) {
+    if is_cut(ink, rect, frame) {
         return None;
     }
     let mut hasher = DefaultHasher::new();

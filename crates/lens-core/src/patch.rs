@@ -223,7 +223,7 @@ fn patch(
         return None;
     }
     // The edge of the frame cuts this text, so what was read is not what it says.
-    if is_cut(ink, frame) {
+    if is_cut(ink, line.rect, frame) {
         return None;
     }
 
@@ -245,10 +245,28 @@ fn patch(
     })
 }
 
-/// Whether `ink` may go on beyond the edge of `frame`.
-pub fn is_cut(ink: Rect, frame: &Frame) -> bool {
+/// Whether the edge of `frame` may have cut the `ink` of a line in `rect`.
+pub fn is_cut(ink: Rect, rect: Rect, frame: &Frame) -> bool {
     let all = frame.rect();
-    ink.x == all.x || ink.y == all.y || ink.right() == all.right() || ink.bottom() == all.bottom()
+    let [left, right, ..] = near_edges(rect, all, NEAR);
+    left && ink.x <= rect.x + 1
+        || right && ink.right() + 1 >= rect.right()
+        || ink.y == all.y
+        || ink.bottom() == all.bottom()
+}
+
+/// How far the box of a line that an edge cuts can end before that edge.
+const NEAR: u32 = 2;
+
+/// Whether the line in `rect` may have been cut by the left, right, top and bottom edge of `all`, when it is at most
+/// `beside` away from the first two.
+pub fn near_edges(rect: Rect, all: Rect, beside: u32) -> [bool; 4] {
+    [
+        rect.x <= all.x + beside,
+        rect.right() + beside >= all.right(),
+        rect.y <= all.y + NEAR,
+        rect.bottom() + NEAR >= all.bottom(),
+    ]
 }
 
 /// The box around everything in `rect` that differs by more than `limit` from `background`.

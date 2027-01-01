@@ -596,6 +596,87 @@ fn reads_a_line_again_when_it_leaves_the_edge() {
 }
 
 #[test]
+fn keeps_what_it_read_when_the_lens_moves() {
+    let texts = ["國文의 글", "歷史가 길다", "大韓民國"];
+    let page = |down: u32| {
+        let mut page = frame(700, 500);
+        let rows = (0..3).map(|row| write(&mut page, texts[row], 200, 150 + down + 60 * row as u32));
+        let lines: Vec<Line> = rows.collect();
+        (page, lines)
+    };
+    let lens = |x: u32, y: u32, width: u32| Rect {
+        x,
+        y,
+        width,
+        height: 300,
+    };
+    let (first, lines) = page(0);
+    // It goes any way, grows and shrinks, and the page can scroll in the same frame.
+    for (to, down) in [
+        (lens(117, 60, 400), 0),
+        (lens(93, 121, 400), 0),
+        (lens(60, 90, 600), 0),
+        (lens(140, 130, 250), 9),
+    ] {
+        // It can also do so while lines are looked for, and while they are read.
+        for moves_at in 0..3 {
+            let old = first.part(lens(100, 100, 400));
+            let (new, expected) = page(down);
+            let mut screen = Screen::new(at(0));
+            screen.follow(old.picture(), at(0));
+            screen.take(at(0));
+            let rects: Vec<Rect> = lines.iter().map(|line| line.rect).collect();
+            for step in (0..3).rev() {
+                if step == moves_at {
+                    screen.follow(new.part(to).picture(), at(9));
+                }
+                match step {
+                    2 => screen.expect(&rects, &old),
+                    1 => screen.add(lines.iter().map(|line| reading(&old, line)).collect(), &old),
+                    _ => screen.finish(),
+                }
+            }
+            let expected: Vec<Reading> = expected.iter().map(|line| reading(&new, line)).collect();
+            assert_eq!(screen.known(), expected, "{to:?} at {moves_at}");
+            let places = screen.take(at(9));
+            assert!(!places.iter().any(|place| expected[1].rect.touches(place)));
+        }
+    }
+}
+
+#[test]
+fn reads_a_line_again_when_more_of_it_comes_in() {
+    let mut page = frame(700, 200);
+    write(&mut page, "國文의 글과 歷史의 글", 100, 80);
+    let lens = |x: u32, width: u32| {
+        let (y, height) = (0, 200);
+        page.part(Rect { x, y, width, height })
+    };
+    // The box of what a side cuts begins at that side, or a little after it.
+    for (inset, more) in (0..3).flat_map(|inset| [(inset, lens(90, 194)), (inset, lens(114, 286))]) {
+        // The left side cuts 國 in half, and the right one is behind 歷.
+        let old = lens(110, 174);
+        let mut line = write(&mut page.clone(), "文의 글과 歷", 120, 80);
+        line.rect.x = 110 + inset;
+        line.rect.width = 174 - inset;
+        let mut screen = Screen::new(at(0));
+        screen.follow(old.picture(), at(0));
+        screen.take(at(0));
+        screen.add(vec![reading(&old, &line)], &old);
+        let words = screen.known()[0].patches.clone();
+        assert!(!words.is_empty());
+
+        // Less of it is no reason to read it.
+        screen.follow(lens(114, 170).picture(), at(9));
+        assert!(screen.known()[0].is_whole && screen.take(at(9)).is_empty());
+        screen.follow(more.picture(), at(18));
+        assert_eq!(screen.known()[0].patches, words);
+        assert!(unread(vec![line.rect], screen.known()) == [line.rect]);
+        assert!(is_in(&screen.take(at(18)), line.rect));
+    }
+}
+
+#[test]
 fn reads_only_what_scrolls_in_below_a_header_that_stays() {
     let mut page = frame(400, 900);
     for row in 0..20 {
