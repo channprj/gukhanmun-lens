@@ -14,6 +14,8 @@ typedef struct {
     const char *_Nonnull hangul;
     uint8_t foreground_red, foreground_green, foreground_blue;
     uint8_t background_red, background_green, background_blue;
+    /// Whether the characters stand one below the other.
+    bool is_column;
 } LensPatch;
 
 /// Gets everything to draw over the newest frame, in place of what was drawn before. Calls come one at a time and in

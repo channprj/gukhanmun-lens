@@ -9,17 +9,65 @@ pub const INK: u8 = 24;
 
 /// What to draw over the hanja of `line`. Hangul and everything else stays uncovered.
 pub fn patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
+    if !line.rect.is_column() {
+        return row_patches(frame, line, spans);
+    }
+    // A column is a row when it lies on its side, except that its characters do too. The blank around it tells whether
+    // the edge of the frame cuts it.
+    let (rect, around) = (line.rect, line.rect.width / 2 + 2);
+    let (x, y) = (rect.x.saturating_sub(around), rect.y.saturating_sub(around));
+    let part = Rect {
+        x,
+        y,
+        width: rect.right() + around - x,
+        height: rect.bottom() + around - y,
+    };
+    let Some(part) = part.common(&frame.rect()) else {
+        return Vec::new();
+    };
+    let row = Line {
+        rect: Rect {
+            x: rect.y - part.y,
+            y: part.right() - rect.right(),
+            width: rect.height,
+            height: rect.width,
+        },
+        text: line.text.clone(),
+        centers: line.centers.iter().map(|y| y - part.y as f32).collect(),
+    };
+    let mut patches = row_patches(&frame.turned(part), &row, spans);
+    for Patch { rect, is_column, .. } in &mut patches {
+        *is_column = true;
+        *rect = Rect {
+            x: part.right() - rect.bottom(),
+            y: part.y + rect.x,
+            width: rect.height,
+            height: rect.width,
+        };
+    }
+    patches
+}
+
+fn row_patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
     let text: Vec<char> = line.text.chars().collect();
-    // Kana means that the line is Japanese. The middle dot between them is used in Korean too.
-    if text.iter().any(|c| matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ')) {
+    if is_japanese(&text) {
         return Vec::new();
     }
+    // A Korean line can quote Japanese. One katakana alone can be a hangul that was not read well, such as 기 as フ.
+    let is_quote = |at: usize| {
+        let kana = |at: usize| text.get(at).is_some_and(|c| is_kana(*c));
+        kana(at) && (matches!(text[at], 'ぁ'..='ゖ') || kana(at + 1) || at > 0 && kana(at - 1))
+    };
+    let touches_quote = |span: &Span| {
+        let Range { start, end } = span.chars;
+        start > 0 && is_quote(start - 1) || is_quote(end)
+    };
     let glosses = glosses(&text, spans);
     let pitch = pitch(&text, line);
     let paper = usual(frame, line.rect);
     let mut patches: Vec<Patch> = spans
         .iter()
-        .filter(|span| !glosses.iter().any(|gloss| gloss.contains(&span.chars.start)))
+        .filter(|span| !glosses.iter().any(|gloss| gloss.contains(&span.chars.start)) && !touches_quote(span))
         .filter_map(|span| patch(frame, line, &text, pitch, paper, span))
         .collect();
 
@@ -32,6 +80,18 @@ pub fn patches(frame: &Frame, line: &Line, spans: &[Span]) -> Vec<Patch> {
         rect.height = (bottom + missing / 2).min(frame.rect().bottom()) - rect.y;
     }
     patches
+}
+
+/// The middle dot between kana is used in Korean too, and what reads as へ can be the 〈 of a column.
+fn is_kana(c: char) -> bool {
+    matches!(c, 'ぁ'..='ゖ' | 'ァ'..='ヺ') && !matches!(c, 'へ' | 'ヘ')
+}
+
+/// Whether the line has kana, and hardly any hangul that a kana could have been read as.
+fn is_japanese(text: &[char]) -> bool {
+    let kana = text.iter().filter(|c| is_kana(**c)).count();
+    let hangul = text.iter().filter(|c| matches!(c, '가'..='힣')).count();
+    kana > hangul * 4
 }
 
 /// Whether the word is likely a picture on a button, alone or before its name. A menu button reads as 三 and a folder as
@@ -240,6 +300,7 @@ fn patch(
             height: ink.height + 2,
         },
         hangul: span.hangul.clone(),
+        is_column: false,
         foreground: rgb(foreground),
         background: rgb(background),
     })

@@ -20,6 +20,7 @@ pub struct LensPatch {
     hangul: *const c_char,
     foreground: [u8; 3],
     background: [u8; 3],
+    is_column: bool,
 }
 
 type LensShow = unsafe extern "C" fn(*mut c_void, *const LensPatch, usize);
@@ -107,6 +108,7 @@ unsafe fn hand_over(readings: &[Reading], show: LensShow, context: *mut c_void) 
             hangul: hangul.as_ptr(),
             foreground: patch.foreground,
             background: patch.background,
+            is_column: patch.is_column,
         })
         .collect();
     // SAFETY: the caller promises it, and the patches live through the call.

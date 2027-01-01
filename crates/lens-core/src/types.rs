@@ -230,6 +230,8 @@ pub struct Span {
 pub struct Patch {
     pub rect: Rect,
     pub hangul: String,
+    /// Whether its characters stand one below the other.
+    pub is_column: bool,
     /// Text and background colors as RGB.
     pub foreground: [u8; 3],
     pub background: [u8; 3],

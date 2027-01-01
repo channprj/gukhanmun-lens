@@ -68,6 +68,28 @@ fn write(frame: &mut Frame, text: &str, x: u32, y: u32) -> Line {
     }
 }
 
+/// Draws each character below the last one.
+fn stack(frame: &mut Frame, text: &str, x: u32, y: u32) -> Line {
+    let tops = (0..).map(|at| y + at * (SIZE + 2));
+    let lines: Vec<Line> = tops
+        .zip(text.chars())
+        .map(|(top, c)| write(frame, &c.to_string(), x, top))
+        .collect();
+    Line {
+        rect: Rect {
+            x: x - 4,
+            y: y - 4,
+            width: SIZE + 8,
+            height: lines.len() as u32 * (SIZE + 2) + 6,
+        },
+        text: text.into(),
+        centers: lines
+            .iter()
+            .map(|line| (line.rect.y + line.rect.height / 2) as f32)
+            .collect(),
+    }
+}
+
 /// One span for every run of hanja, read as as many 한.
 fn spans(text: &str) -> Vec<Span> {
     let chars: Vec<char> = text.chars().collect();
@@ -251,6 +273,47 @@ fn covers_the_hanja_and_no_hangul() {
 }
 
 #[test]
+fn covers_the_hanja_of_a_column() {
+    let mut frame = frame(120, 300);
+    let line = stack(&mut frame, "대韓民國의 글", 50, 30);
+    stack(&mut frame, "大統領이", 20, 30);
+    let patches = patches(&frame, &line, &spans(&line.text));
+    let [patch] = &patches[..] else {
+        panic!("{patches:?}")
+    };
+    assert!(patch.is_column);
+    let (top, bottom) = (30 + SIZE + 2, 30 + 4 * (SIZE + 2) - 2);
+    let Rect { x, y, width, height } = patch.rect;
+    assert!(x <= 50 && x + width >= 50 + SIZE - 1, "{patch:?}");
+    assert!(x > 20 + SIZE && width < SIZE + 8, "{patch:?}");
+    assert!(
+        y <= top && y + 3 > top && y + height >= bottom && y + height < bottom + 3,
+        "{patch:?}"
+    );
+    assert_eq!(patch.background, [PAPER[2], PAPER[1], PAPER[0]]);
+    assert_eq!(patch.foreground, [BLACK[2], BLACK[1], BLACK[0]]);
+}
+
+#[test]
+fn leaves_what_the_edge_cuts_of_a_column() {
+    let mut page = frame(120, 300);
+    let line = stack(&mut page, "國文의大學", 50, 30);
+    let cut = page.part(Rect {
+        x: 0,
+        y: 36,
+        width: 120,
+        height: 200,
+    });
+    let line = Line {
+        rect: line.rect.common(&cut.rect()).unwrap(),
+        ..line
+    };
+    let patches = patches(&cut, &line, &spans(&line.text));
+    assert_eq!(patches.len(), 1, "{patches:?}");
+    assert!(patches[0].rect.y > 90, "{patches:?}");
+}
+
+#[test]
 fn covers_the_ends_of_strokes_on_a_short_line() {
     let mut frame = frame(200, 60);
     let line = Line {
@@ -417,7 +480,13 @@ fn leaves_what_it_should_not_change() {
     assert_eq!(count("國文과 文化", 20, 20), 2);
     // Japanese.
     assert_eq!(count("國文の文化", 20, 20), 0);
+    assert_eq!(count("우리 文化와 國文の文化는", 20, 20), 1);
+    assert_eq!(count("マイク開発과 國文", 20, 20), 1);
+    // Not read well.
+    assert_eq!(count("監査하フ爲하여", 20, 20), 2);
     assert_eq!(count("國文・文化", 20, 20), 2);
+    // A bracket that lies on its side.
+    assert_eq!(count("へ國文〉", 20, 20), 1);
     // The hangul before the parentheses is what the hanja say.
     assert_eq!(count("한한한(李琮根)과 國文", 20, 20), 1);
     assert_eq!(count("한한 한한（國文 文化）", 20, 20), 0);
