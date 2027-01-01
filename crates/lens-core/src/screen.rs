@@ -204,27 +204,20 @@ impl Screen {
     }
 
     /// Adds lines read from `frame`, which may be older than the newest one.
-    pub fn add(&mut self, readings: Vec<Reading>, frame: &Frame, now: Instant) {
-        let mut new = Vec::new();
-        for reading in readings {
-            let rect = reading.rect;
-            match follow(vec![reading], frame, &self.frame).pop() {
-                Some(reading) => new.push(reading),
-                None => self.put_back(&[rect], now),
-            }
-        }
-        add(&mut self.known, new);
+    pub fn add(&mut self, readings: Vec<Reading>, frame: &Frame) {
+        add(&mut self.known, follow(readings, frame, &self.frame));
     }
 
-    /// The boxes of `found` in `frame` whose content is still on the newest one. The others are read again later.
-    pub fn still(&mut self, found: &[Rect], frame: &Frame, now: Instant) -> Vec<Rect> {
-        let is_still = |&rect: &Rect| {
-            let patches = Vec::new();
-            !follow(vec![Reading { rect, patches }], frame, &self.frame).is_empty()
-        };
-        let (still, gone): (Vec<Rect>, Vec<Rect>) = found.iter().partition(|rect| is_still(rect));
-        self.put_back(&gone, now);
-        still
+    /// Whether some of what `line` holds in `frame` is still on the newest one. Only one end of it may move, as with a
+    /// spinner in front of text.
+    pub fn shows(&self, line: Rect, frame: &Frame) -> bool {
+        let width = line.width / 2;
+        let halves = [line.x, line.right() - width].map(|x| Reading {
+            rect: Rect { x, width, ..line },
+            patches: Vec::new(),
+            is_whole: true,
+        });
+        !follow(halves.into(), frame, &self.frame).is_empty()
     }
 
     /// Has `places` read again, after a while.

@@ -76,6 +76,7 @@ fn reading(frame: &Frame, line: &Line) -> Reading {
     Reading {
         rect: line.rect,
         patches: patches(frame, line, &spans(&line.text)),
+        is_whole: true,
     }
 }
 
@@ -491,9 +492,7 @@ fn reads_again_what_changed_while_it_was_read() {
     screen.follow(old.clone(), at(0));
     screen.take(at(0));
     screen.follow(new, at(1));
-    screen.take(at(1));
-    assert_eq!(screen.still(&boxes(&lines), &old, at(2)), [lines[0].rect]);
-    screen.add(lines, &old, at(2));
+    screen.add(lines, &old);
     assert_eq!(screen.known(), &now[..1]);
     let places = screen.take(at(30));
     assert!(is_in(&places, now[1].rect) && !is_in(&places, now[0].rect));
@@ -521,7 +520,7 @@ fn keeps_what_it_read_while_the_colors_change() {
     let mut screen = Screen::new(at(0));
     screen.follow(plain.clone(), at(0));
     screen.take(at(0));
-    screen.add(lines.clone(), &plain, at(0));
+    screen.add(lines.clone(), &plain);
     for n in 1..90 {
         let share = (n as f32 / 30.0).sin().abs() * 0.7;
         let frame = paint(&plain, |_, pixel| mix(pixel, BLUE, share));
@@ -542,7 +541,7 @@ fn adds_a_line_read_before_the_colors_changed() {
     let (old, lines) = screen(&["國文의 글"], 60);
     let mut screen = Screen::new(at(0));
     screen.follow(paint(&old, |_, pixel| mix(pixel, BLUE, 0.3)), at(0));
-    screen.add(lines.clone(), &old, at(0));
+    screen.add(lines.clone(), &old);
     assert_eq!(boxes(screen.known()), boxes(&lines));
 }
 
@@ -598,7 +597,7 @@ fn reads_text_that_slowly_turns_into_other_text() {
     let mut screen = Screen::new(at(0));
     screen.follow(old.clone(), at(0));
     screen.take(at(0));
-    screen.add(lines, &old, at(0));
+    screen.add(lines, &old);
     let mut unread = vec![false; now.len()];
     for n in 1..=150 {
         let share = (n as f32 / 120.0).min(1.0);
@@ -612,4 +611,51 @@ fn reads_text_that_slowly_turns_into_other_text() {
     }
     assert_eq!(boxes(screen.known()), [now[0].rect]);
     assert_eq!(unread, [false, true, true]);
+}
+
+#[test]
+fn keeps_the_words_around_something_that_moves() {
+    let steps = ["ㄱ 國文의 글과 歷史", "ㄴ 國文의 글과 歷史"];
+    let step = |n: u32| {
+        let (frame, lines) = screen(&[steps[n as usize % 2], "文化가 길다"], 60);
+        (frame, lines)
+    };
+    let (first, lines) = step(0);
+    let mut screen = Screen::new(at(0));
+    screen.follow(first.clone(), at(0));
+    screen.take(at(0));
+    // It has changed by the time it is read.
+    screen.follow(step(1).0, at(1));
+    assert!(screen.shows(lines[0].rect, &first));
+    screen.add(lines.clone(), &first);
+    for n in 2..90 {
+        let patches: Vec<_> = screen.known().iter().map(|line| &line.patches).collect();
+        assert_eq!(patches, [&lines[0].patches, &lines[1].patches], "frame {n}");
+        screen.follow(step(n).0, at(n));
+        assert!(screen.take(at(n)).is_empty(), "frame {n}");
+    }
+
+    // At rest it is read again, in place of the words that were left.
+    let places = screen.take(screen.next().unwrap());
+    assert!(is_in(&places, lines[0].rect));
+    assert_eq!(unread(boxes(&lines), screen.known()), [lines[0].rect]);
+    let (last, now) = step(89);
+    screen.add(vec![now[0].clone()], &last);
+    assert_eq!(unread(boxes(&lines), screen.known()), []);
+    assert_eq!(screen.known().len(), 2);
+}
+
+#[test]
+fn replaces_only_the_word_that_changed() {
+    let (old, mut known) = screen(&["國文의 글과 歷史"], 60);
+    let (new, now) = screen(&["國文의 글과 文化"], 60);
+    known = follow(known, &old, &new);
+    assert_eq!(known[0].patches, now[0].patches[..1]);
+
+    // What is read next ends before the word that is left.
+    let (shorter, now) = screen(&["國文"], 60);
+    let mut left = follow(known.clone(), &new, &shorter);
+    assert_eq!(left[0].patches, known[0].patches);
+    add(&mut left, now.clone());
+    assert_eq!(left, now);
 }

@@ -143,4 +143,6 @@ pub struct Patch {
 pub struct Reading {
     pub rect: Rect,
     pub patches: Vec<Patch>,
+    /// False when the line changed after it was read, and only the words in `patches` still show.
+    pub is_whole: bool,
 }

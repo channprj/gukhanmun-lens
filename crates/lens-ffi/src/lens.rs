@@ -119,7 +119,7 @@ impl Lens {
         };
         let add = |readings| {
             let mut state = lock(&self.state);
-            state.screen.add(readings, &frame, Instant::now());
+            state.screen.add(readings, &frame);
             show(state.screen.known());
         };
         let small = frame.at_1x(scale);
@@ -134,7 +134,8 @@ impl Lens {
             add(seen);
         }
         for step in new.chunks(STEP) {
-            let step = lock(&self.state).screen.still(step, &frame, Instant::now());
+            let mut step = step.to_vec();
+            step.retain(|line| lock(&self.state).screen.shows(*line, &frame));
             if !step.is_empty() {
                 add(engine.read(&frame, &small, scale, &step)?);
             }
@@ -193,6 +194,7 @@ impl Engine {
             let reading = Reading {
                 rect: line.rect,
                 patches: patches(frame, &line, &spans),
+                is_whole: true,
             };
             self.cache.put(frame, &reading);
             Ok(reading)

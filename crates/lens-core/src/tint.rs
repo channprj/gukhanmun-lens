@@ -1,7 +1,6 @@
 //! Tells a change of colors, as on a page that dims, from a change of what is on the screen.
 
 use crate::patch::{INK, distance, rgb};
-use crate::track::is_same;
 use crate::{Frame, Patch, Rect};
 
 /// Small, so that what moves shares few tiles with the text next to it, and a tile seldom has more than two colors.
@@ -78,9 +77,6 @@ pub fn looks_same<'a>(tile: Rect, old: impl Fn(u32) -> &'a [[u8; 4]], new: &Fram
 /// Gives `patch` the colors that the screen has now where it had those of the patch in `old`.
 pub fn recolor(patch: &mut Patch, old: &Frame, new: &Frame) {
     let rect = patch.rect;
-    if is_same(rect, old, new, rect.y) {
-        return;
-    }
     for color in [&mut patch.foreground, &mut patch.background] {
         let rows =
             (rect.y..rect.bottom()).map(|y| [old, new].map(|frame| frame.row(rect.x..rect.right(), y)));

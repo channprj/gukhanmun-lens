@@ -31,29 +31,51 @@ pub fn follow_where(
     known
         .into_iter()
         .filter_map(|reading| {
-            let is_at = |shift: i32| is_at(reading.rect, old, new, shift);
+            // How far down something went, and whether its colors changed.
             // Most lines move together. The rest stay, like a fixed header, or moved on their own.
-            let near = [last, 0].into_iter().find(|&shift| is_at(shift));
-            let is_tinted = near.is_none() && is_still(reading.rect);
-            last = if is_tinted {
-                0
-            } else {
-                near.or_else(|| shifts(new).find(|&shift| is_at(shift)))?
+            let near = |rect: Rect| {
+                let shift = [last, 0].into_iter().find(|&shift| is_at(rect, old, new, shift));
+                let tinted = || is_still(rect).then_some((0, true));
+                shift.map(|shift| (shift, false)).or_else(tinted)
             };
-            // The edge of the frame can cut a line that touches it, and now the rest of the line may be there.
-            let touches_edge = reading.rect.y == 0 || reading.rect.bottom() + 1 >= old.height;
-            if last != 0 && touches_edge {
+            let anywhere = || {
+                let shift = shifts(new).find(|&shift| is_at(reading.rect, old, new, shift));
+                shift.map(|shift| (shift, false))
+            };
+            let whole = near(reading.rect).or_else(anywhere);
+
+            let mut shift = whole.map_or(0, |(shift, _)| shift);
+            let mut patches = reading.patches;
+            patches.retain_mut(|patch| {
+                let Some((distance, is_tinted)) = whole.or_else(|| near(patch.rect)) else {
+                    return false;
+                };
+                if is_tinted {
+                    recolor(patch, old, new);
+                }
+                shift = distance;
+                patch.rect.y = patch.rect.y.wrapping_add_signed(shift);
+                true
+            });
+            if whole.is_none() && patches.is_empty() {
                 return None;
             }
+            // The edge of the frame can cut a line that touches it, and now the rest of the line may be there.
+            let touches_edge = reading.rect.y == 0 || reading.rect.bottom() + 1 >= old.height;
+            if shift != 0 && touches_edge {
+                return None;
+            }
+            last = shift;
             let rect = Rect {
-                y: reading.rect.y.checked_add_signed(last)?,
+                y: reading.rect.y.checked_add_signed(shift)?,
                 ..reading.rect
             };
-            let mut patches = shift(reading.patches, 0, last);
-            if is_tinted {
-                patches.iter_mut().for_each(|patch| recolor(patch, old, new));
-            }
-            Some(Reading { rect, patches })
+            let is_whole = reading.is_whole && whole.is_some();
+            (rect.bottom() <= new.height).then_some(Reading {
+                rect,
+                patches,
+                is_whole,
+            })
         })
         .collect()
 }
@@ -91,7 +113,7 @@ pub fn unread(mut found: Vec<Rect>, known: &[Reading]) -> Vec<Rect> {
     found.retain(|rect| {
         // The same line gets a slightly different box in every frame.
         let slack = rect.height / 2;
-        !known.iter().any(|reading| {
+        !known.iter().filter(|reading| reading.is_whole).any(|reading| {
             let known = reading.rect;
             rect.x + slack >= known.x
                 && rect.y + slack >= known.y
@@ -102,16 +124,19 @@ pub fn unread(mut found: Vec<Rect>, known: &[Reading]) -> Vec<Rect> {
     found
 }
 
-/// Adds `new` in place of the readings it covers.
+/// Adds `new` in place of the readings it covers, and of the words it covers in what is left of a line.
 pub fn add(known: &mut Vec<Reading>, new: Vec<Reading>) {
-    known.retain(|reading| {
-        let (x, y) = (
-            reading.rect.x + reading.rect.width / 2,
-            reading.rect.y + reading.rect.height / 2,
-        );
-        !new.iter().any(|new| {
+    let is_covered = |rect: Rect| {
+        let (x, y) = (rect.x + rect.width / 2, rect.y + rect.height / 2);
+        new.iter().any(|new| {
             (new.rect.x..new.rect.right()).contains(&x) && (new.rect.y..new.rect.bottom()).contains(&y)
         })
+    };
+    known.retain_mut(|reading| {
+        if !reading.is_whole {
+            reading.patches.retain(|patch| !is_covered(patch.rect));
+        }
+        !is_covered(reading.rect) && (reading.is_whole || !reading.patches.is_empty())
     });
     known.extend(new);
 }
@@ -130,6 +155,7 @@ impl Cache {
         Some(Reading {
             rect,
             patches: shift(patches, ink.x as i32, ink.y as i32),
+            is_whole: true,
         })
     }
 
