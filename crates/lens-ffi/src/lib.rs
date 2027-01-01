@@ -9,7 +9,7 @@ use std::{ptr, slice};
 
 use lens_core::Reading;
 
-use lens::Lens;
+use lens::{Lens, Picture};
 
 #[repr(C)]
 pub struct LensPatch {
@@ -59,7 +59,14 @@ pub unsafe extern "C" fn lens_follow(
     // SAFETY: the caller promises it.
     let bgra = unsafe { slice::from_raw_parts(bgra, size) };
     guard(|| {
-        lens.follow(bgra, stride, [x, y], width, scale, again, &|readings, origin| {
+        let picture = Picture {
+            bgra,
+            stride,
+            origin: [x, y],
+            width,
+            scale,
+        };
+        lens.follow(picture, again, &|readings, origin| {
             // SAFETY: the caller promises it.
             unsafe { hand_over(readings, origin, show, context) }
         });

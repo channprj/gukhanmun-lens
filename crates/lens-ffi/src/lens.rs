@@ -13,6 +13,18 @@ const STEP: usize = 4;
 /// well when the edge cuts it.
 const CONTEXT: u32 = 48;
 
+/// A part of the display.
+pub struct Picture<'a> {
+    /// Rows that are `stride` bytes apart, of which the first `width` pixels count.
+    pub bgra: &'a [u8],
+    pub stride: usize,
+    /// Where on the display the first pixel is.
+    pub origin: [u32; 2],
+    pub width: u32,
+    /// Pixels per point.
+    pub scale: u32,
+}
+
 /// Gets all lines that are known, and where on the display the frame is that they are in.
 type Show<'a> = &'a dyn Fn(&[Reading], [u32; 2]);
 
@@ -60,18 +72,15 @@ impl Lens {
         })
     }
 
-    /// `bgra` holds rows that are `stride` bytes apart, of which the first `width` pixels count. `again` shows also what has not
-    /// changed.
-    pub fn follow(
-        &self,
-        bgra: &[u8],
-        stride: usize,
-        origin: [u32; 2],
-        width: u32,
-        scale: u32,
-        again: bool,
-        show: Show,
-    ) {
+    /// `again` shows also what has not changed.
+    pub fn follow(&self, picture: Picture, again: bool, show: Show) {
+        let Picture {
+            bgra,
+            stride,
+            origin,
+            width,
+            scale,
+        } = picture;
         let rows = || bgra.chunks(stride).map(|row| &row[..width as usize * 4]);
         let height = rows().len() as u32;
         let mut state = lock(&self.state);
