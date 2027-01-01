@@ -2,7 +2,7 @@ import AppKit
 
 /// A `LensPatch` that outlives the call it came in.
 struct Patch: Equatable, Sendable {
-    let box: CGRect  // frame pixels from the top left
+    let box: CGRect  // pixels from the top left of the display
     let hangul: String
     let foreground, background: SIMD3<UInt8>
 
@@ -41,32 +41,48 @@ final class OverlayPanel: NSPanel {
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
 }
 
-/// Shows a picture of the screen with the hangul on it.
+/// Shows a picture of the screen with the hangul on it, where the lens is.
 ///
 /// Hangul alone would follow the text below a few frames late, and stand beside it while the page scrolls.
+///
+/// The view is as large as the display and stays there. Only `hole` goes with the lens, so the picture and the hangul are in
+/// their places at any moment of a move, and a move changes nothing but the one layer.
 final class LensView: NSView {
-    private(set) var patches: [Patch] = []
+    /// Whether no word is inside the lens.
+    private(set) var isEmpty = true
+    private var patches: [Patch] = []
+    /// What `picture` shows. The stream would draw the next frame over a picture that nobody holds.
+    private var shown: CVPixelBuffer?
     // All boxes are below any word, so that a box never covers the hangul of its neighbor.
-    private let (boxes, words) = (CALayer(), CALayer())
+    private let (hole, picture, boxes, words) = (CALayer(), CALayer(), CALayer(), CALayer())
 
     init() {
         super.init(frame: .zero)
         layer = CALayer()
         wantsLayer = true
-        layer?.sublayers = [boxes, words]
+        layer?.addSublayer(hole)
+        hole.masksToBounds = true
+        hole.anchorPoint = .zero
+        hole.sublayers = [picture, boxes, words]
     }
 
     required init?(coder: NSCoder) { nil }
 
     override var isFlipped: Bool { true }
 
-    /// `picture` is what the `patches` were made for. Without patches the screen itself shows.
-    func show(_ patches: [Patch], on picture: CVPixelBuffer?, scale: CGFloat) {
+    /// Shows the part of `shot` in `area`, which is in points from the top left of the display. Without a word there the screen
+    /// itself shows.
+    func show(_ shot: Shot, in area: CGRect, scale: CGFloat) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer?.contents = patches.isEmpty ? nil : picture.flatMap { CVPixelBufferGetIOSurface($0)?.takeUnretainedValue() }
-        if patches != self.patches {
-            self.patches = patches
+        (hole.position, hole.bounds) = (area.origin, area)
+        picture.frame = bounds
+        let pixels = area.applying(CGAffineTransform(scaleX: scale, y: scale))
+        isEmpty = !shot.patches.contains { $0.box.intersects(pixels) }
+        shown = isEmpty ? nil : shot.picture
+        picture.contents = shown.flatMap { CVPixelBufferGetIOSurface($0)?.takeUnretainedValue() }
+        if shot.patches != patches {
+            patches = shot.patches
             arrange(scale)
         }
         CATransaction.commit()
@@ -122,31 +138,34 @@ private final class WordLayer: CALayer {
 
     required init?(coder: NSCoder) { nil }
 
-    /// Spreads the characters evenly over the width of the word, and shrinks them when they do not fit.
+    /// Spreads the characters evenly over the width of the word, and shrinks them when they do not fit. The text is laid out
+    /// once, because hundreds of words can come at a time.
     override func draw(in context: CGContext) {
-        func line(_ text: String, _ size: CGFloat) -> CTLine {
-            CTLineCreateWithAttributedString(
-                NSAttributedString(
-                    string: text,
-                    attributes: [
-                        .font: NSFont.systemFont(ofSize: size),
-                        NSAttributedString.Key(kCTForegroundColorAttributeName as String): color(word.color),
-                    ]))
-        }
-        func width(_ line: CTLine) -> CGFloat { CTLineGetTypographicBounds(line, nil, nil, nil) }
-
         // The box is the ink of the hanja, which is about 0.9 em tall.
-        var size = bounds.height / 0.9
-        let natural = width(line(word.hangul, size))
-        if natural > bounds.width { size *= bounds.width / natural }
+        let line = CTLineCreateWithAttributedString(
+            NSAttributedString(
+                string: word.hangul,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: bounds.height / 0.9),
+                    NSAttributedString.Key(kCTForegroundColorAttributeName as String): color(word.color),
+                ]))
+        let scale = min(1, bounds.width / CTLineGetTypographicBounds(line, nil, nil, nil))
+        let middle = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).midY
+        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
+        let step = bounds.width / CGFloat(runs.reduce(0) { $0 + CTRunGetGlyphCount($1) })
 
-        let middle = CTLineGetBoundsWithOptions(line(word.hangul, size), .useGlyphPathBounds).midY
-        let step = bounds.width / CGFloat(word.hangul.count)
-        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        for (index, character) in word.hangul.enumerated() {
-            let glyph = line(String(character), size)
-            context.textPosition = CGPoint(x: step * (CGFloat(index) + 0.5) - width(glyph) / 2, y: bounds.midY + middle)
-            CTLineDraw(glyph, context)
+        context.translateBy(x: step / 2, y: bounds.midY)
+        context.scaleBy(x: scale, y: -scale)
+        for run in runs {
+            for glyph in 0..<CTRunGetGlyphCount(run) {
+                let range = CFRange(location: glyph, length: 1)
+                var (place, advance) = (CGPoint.zero, CGSize.zero)
+                CTRunGetPositions(run, range, &place)
+                CTRunGetAdvances(run, range, &advance)
+                context.textPosition = CGPoint(x: -place.x - advance.width / 2, y: -middle)
+                CTRunDraw(run, context, range)
+                context.translateBy(x: step / scale, y: 0)
+            }
         }
     }
 }
