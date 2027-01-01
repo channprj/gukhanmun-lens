@@ -101,9 +101,11 @@ impl Screen {
 
     /// Takes a new frame and keeps what has been read of the last one where it still shows. False when it is the same.
     pub fn follow(&mut self, picture: Picture, now: Instant) -> bool {
-        if self.view.shows(picture) {
+        let changed = &self.view.changes(picture);
+        if changed.is_empty() {
             return false;
         }
+        let picture = Picture { changed, ..picture };
         for view in self.spares.iter_mut().chain([&mut self.view]) {
             view.outdate(picture);
         }

@@ -49,18 +49,51 @@ impl View {
         }
     }
 
-    /// Whether `picture` is what this holds, which was the last one.
-    pub fn shows(&self, picture: Picture) -> bool {
-        let mut places = picture
-            .changed
-            .iter()
-            .filter_map(|place| place.common(&picture.rect));
-        self.frame.rect() == picture.rect
-            && places.all(|place| {
-                let columns = place.x..place.right();
-                let mut rows = (place.y..).zip(picture.part(place).rows());
-                rows.all(|(y, row)| self.frame.row(columns.clone(), y) == row)
-            })
+    /// Where `picture` is not what this holds, which was the last one. The system names far more than that: all of the lens
+    /// after each thing that the app drew there.
+    pub fn changes(&self, picture: Picture) -> Vec<Rect> {
+        let all = self.frame.rect();
+        if all != picture.rect {
+            return vec![picture.rect];
+        }
+        let mut changes: Vec<Rect> = Vec::new();
+        for place in picture.changed.iter().filter_map(|place| place.common(&all)) {
+            let width = place.width as usize;
+            for top in (place.y..place.bottom()).step_by(RUN) {
+                let height = TILE.min(place.bottom() - top);
+                let band = Rect {
+                    y: top,
+                    height,
+                    ..place
+                };
+                // The columns from the first that differs to the last one, as far as they are known.
+                let (mut start, mut end) = (width, 0);
+                for (y, new) in (top..).zip(picture.part(band).rows()) {
+                    let old = self.frame.row(place.x..place.right(), y);
+                    if end == 0 && old == new {
+                        continue;
+                    }
+                    let runs =
+                        |from: usize, to: usize| old[from..to].chunks(RUN).zip(new[from..to].chunks(RUN));
+                    if let Some(at) = runs(0, start).position(|(old, new)| old != new) {
+                        start = at * RUN;
+                    }
+                    if let Some(at) = runs(end, width).rposition(|(old, new)| old != new) {
+                        end = (end + (at + 1) * RUN).min(width);
+                    }
+                }
+                if end == 0 {
+                    continue;
+                }
+                let (x, width) = (place.x + start as u32, (end - start) as u32);
+                let band = Rect { x, width, ..band };
+                match changes.last_mut() {
+                    Some(last) if last.bottom() == top => *last = last.around(&band),
+                    _ => changes.push(band),
+                }
+            }
+        }
+        changes
     }
 
     /// Notes what changed from the last picture to this one. Every view but the one that gets it has to know.

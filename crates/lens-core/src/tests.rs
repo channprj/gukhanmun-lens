@@ -967,6 +967,27 @@ fn compares_only_the_places_that_changed() {
 }
 
 #[test]
+fn finds_what_changed_in_what_the_system_names() {
+    let mut page = frame(400, 300);
+    let mut view = View::new();
+    view.copy(page.picture()).unwrap();
+    assert!(view.changes(page.picture()).is_empty());
+    // Two places with much between them. A band of rows holds the first and the last change in it.
+    for (x, y) in [(33, 40), (70, 41), (390, 200), (399, 299)] {
+        set(&mut page, x, y, BLACK);
+    }
+    let changes = view.changes(page.picture());
+    let sides: Vec<[u32; 4]> = changes
+        .iter()
+        .map(|place| [place.x, place.y, place.right(), place.bottom()])
+        .collect();
+    assert_eq!(
+        sides,
+        [[32, 32, 80, 48], [384, 192, 400, 208], [384, 288, 400, 300]]
+    );
+}
+
+#[test]
 fn reads_a_line_in_the_box_of_another_once() {
     let (frame, known) = screen(&["國文의 글과 歷史의 글"], 60);
     let inner = Rect {
