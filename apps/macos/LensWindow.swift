@@ -23,6 +23,17 @@ extension NSScreen {
     }
 }
 
+/// A display as it was when the lens came to it.
+struct Display: Equatable {
+    let number: CGDirectDisplayID
+    let frame: CGRect
+    let scale: CGFloat
+
+    init(_ screen: NSScreen) {
+        (number, frame, scale) = (screen.number, screen.frame, screen.backingScaleFactor)
+    }
+}
+
 /// A lens on the screen: a header to move it by, a band around its area to resize it by, and the hangul over the area.
 ///
 /// What covers the area is in a window of its own. A window gets the clicks where it draws something and lets them through
@@ -35,12 +46,15 @@ extension NSScreen {
     private let glass = LensView()
     private let holder = HolderView()
     private let panels: [OverlayPanel]
-    /// Called when the user starts to move the lens or its sides, and when they let go.
-    fileprivate let taken, dropped: () -> Void
+    /// Called when the lens or a side of it went somewhere, and whether that is on another display. What the lens shows there
+    /// has to come before `moved` returns.
+    private let moved: (Bool) -> Void
+    /// Called when the user lets go of a lens that went somewhere.
+    fileprivate let dropped: () -> Void
 
-    init(area: CGRect, taken: @escaping () -> Void, dropped: @escaping () -> Void) {
-        (self.area, self.taken, self.dropped) = (area, taken, dropped)
-        panels = [holder, glass].map { OverlayPanel(frame: area, level: .statusBar, view: $0) }
+    init(area: CGRect, on display: Display, moved: @escaping (Bool) -> Void, dropped: @escaping () -> Void) {
+        (self.area, self.display, self.moved, self.dropped) = (area, display, moved, dropped)
+        panels = [holder, glass].map { OverlayPanel(frame: display.frame, level: .statusBar, view: $0) }
         panels[0].title = Status.shown.title
         panels[1].ignoresMouseEvents = true
         holder.lens = self
@@ -49,18 +63,33 @@ extension NSScreen {
     }
 
     /// In screen coordinates, in whole points.
-    var area: CGRect {
-        didSet { if area != oldValue { arrange() } }
+    private(set) var area: CGRect
+    private(set) var display: Display
+
+    /// The area in points from the top left of the display.
+    var place: CGRect {
+        CGRect(x: area.minX - display.frame.minX, y: display.frame.maxY - area.maxY, width: area.width, height: area.height)
+    }
+
+    fileprivate func move(to area: CGRect, on display: Display) {
+        let isElsewhere = display != self.display
+        (self.area, self.display) = (area, display)
+        if isElsewhere {
+            show(Shot())
+            panels[1].setFrame(display.frame, display: true)
+        }
+        arrange()
+        moved(isElsewhere)
     }
 
     var status = Status.reading {
-        didSet { holder.show(status) }
+        didSet { if status != oldValue { holder.show(status) } }
     }
 
-    var isEmpty: Bool { glass.patches.isEmpty }
+    var isEmpty: Bool { glass.isEmpty }
 
-    func show(_ patches: [Patch], on picture: CVPixelBuffer?, scale: CGFloat) {
-        glass.show(patches, on: picture, scale: scale)
+    func show(_ shot: Shot) {
+        glass.show(shot, in: place, scale: display.scale)
     }
 
     func close() {
@@ -71,7 +100,6 @@ extension NSScreen {
         var frame = area.insetBy(dx: -Self.band, dy: -Self.band)
         frame.size.height += Self.header - Self.band
         panels[0].setFrame(frame, display: true)
-        panels[1].setFrame(area, display: true)
     }
 }
 
@@ -185,9 +213,8 @@ private final class HolderView: NSView {
         let (x, y) = ((pointer.x - hold.pointer.x).rounded(), (pointer.y - hold.pointer.y).rounded())
         let area = hold.sides.move(hold.area, x: x, y: y, in: screen.room)
         if area == lens.area { return }
-        if !hold.hasMoved { lens.taken() }
         self.hold?.hasMoved = true
-        lens.area = area
+        lens.move(to: area, on: Display(screen))
     }
 
     override func mouseUp(with event: NSEvent) {

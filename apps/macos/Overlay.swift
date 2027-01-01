@@ -2,7 +2,7 @@ import AppKit
 
 /// A `LensPatch` that outlives the call it came in.
 struct Patch: Equatable, Sendable {
-    let box: CGRect  // frame pixels from the top left
+    let box: CGRect  // pixels from the top left of the display
     let hangul: String
     let foreground, background: SIMD3<UInt8>
 
@@ -41,32 +41,48 @@ final class OverlayPanel: NSPanel {
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
 }
 
-/// Shows a picture of the screen with the hangul on it.
+/// Shows a picture of the screen with the hangul on it, where the lens is.
 ///
 /// Hangul alone would follow the text below a few frames late, and stand beside it while the page scrolls.
+///
+/// The view is as large as the display and stays there. Only `hole` goes with the lens, so the picture and the hangul are in
+/// their places at any moment of a move, and a move changes nothing but the one layer.
 final class LensView: NSView {
-    private(set) var patches: [Patch] = []
+    /// Whether no word is inside the lens.
+    private(set) var isEmpty = true
+    private var patches: [Patch] = []
+    /// What `picture` shows. The stream would draw the next frame over a picture that nobody holds.
+    private var shown: CVPixelBuffer?
     // All boxes are below any word, so that a box never covers the hangul of its neighbor.
-    private let (boxes, words) = (CALayer(), CALayer())
+    private let (hole, picture, boxes, words) = (CALayer(), CALayer(), CALayer(), CALayer())
 
     init() {
         super.init(frame: .zero)
         layer = CALayer()
         wantsLayer = true
-        layer?.sublayers = [boxes, words]
+        layer?.addSublayer(hole)
+        hole.masksToBounds = true
+        hole.anchorPoint = .zero
+        hole.sublayers = [picture, boxes, words]
     }
 
     required init?(coder: NSCoder) { nil }
 
     override var isFlipped: Bool { true }
 
-    /// `picture` is what the `patches` were made for. Without patches the screen itself shows.
-    func show(_ patches: [Patch], on picture: CVPixelBuffer?, scale: CGFloat) {
+    /// Shows the part of `shot` in `area`, which is in points from the top left of the display. Without a word there the screen
+    /// itself shows.
+    func show(_ shot: Shot, in area: CGRect, scale: CGFloat) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer?.contents = patches.isEmpty ? nil : picture.flatMap { CVPixelBufferGetIOSurface($0)?.takeUnretainedValue() }
-        if patches != self.patches {
-            self.patches = patches
+        (hole.position, hole.bounds) = (area.origin, area)
+        picture.frame = bounds
+        let pixels = area.applying(CGAffineTransform(scaleX: scale, y: scale))
+        isEmpty = !shot.patches.contains { $0.box.intersects(pixels) }
+        shown = isEmpty ? nil : shot.picture
+        picture.contents = shown.flatMap { CVPixelBufferGetIOSurface($0)?.takeUnretainedValue() }
+        if shot.patches != patches {
+            patches = shot.patches
             arrange(scale)
         }
         CATransaction.commit()

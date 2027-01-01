@@ -27,9 +27,6 @@ extension NSScreen {
 @MainActor final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private struct Lens {
         let window: LensWindow
-        var display: CGDirectDisplayID
-        var screen: CGRect
-        var scale: CGFloat
         var capture: Capture?
     }
 
@@ -130,21 +127,26 @@ extension NSScreen {
 
     private func place(_ area: CGRect) {
         closeLens()
+        let middle = CGPoint(x: area.midX, y: area.midY)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(middle) }) else { return }
         let window = LensWindow(
-            area: area, taken: { [weak self] in self?.endCapture() }, dropped: { [weak self] in self?.settle() })
-        lens = Lens(window: window, display: 0, screen: .zero, scale: 1)
-        settle()
+            area: area, on: Display(screen), moved: { [weak self] in self?.moved(elsewhere: $0) },
+            dropped: { [weak self] in self?.remember() })
+        lens = Lens(window: window)
+        remember()
+        capture()
     }
 
-    /// Remembers where the lens is and reads what is under it there.
-    private func settle() {
-        guard var lens, case let area = lens.window.area,
-              let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: area.midX, y: area.midY)) })
-        else { return }
-        defaults.set(NSStringFromRect(area), forKey: "lens")
-        (lens.display, lens.screen, lens.scale) = (screen.number, screen.frame, screen.backingScaleFactor)
-        self.lens = lens
-        capture()
+    private func remember() {
+        if let lens { defaults.set(NSStringFromRect(lens.window.area), forKey: "lens") }
+    }
+
+    /// The stream has all of a display, so it goes on while the lens moves there.
+    private func moved(elsewhere: Bool) {
+        if elsewhere { return capture() }
+        guard let lens else { return }
+        lens.capture?.move(to: lens.window.place)
+        show()
     }
 
     /// Ends the stream of the lens, if any, and gives the number for the next one.
@@ -155,7 +157,7 @@ extension NSScreen {
         }
         lens?.capture?.stop()
         lens?.capture = nil
-        lens?.window.show([], on: nil, scale: 1)
+        lens?.window.show(Shot())
         lens?.window.status = .reading
         return number
     }
@@ -169,13 +171,11 @@ extension NSScreen {
                 alert("글자를 읽을 준비를 하지 못했습니다", "Gukhanmun Lens를 다시 설치해 주세요.")
                 return
             }
-            guard number == wanted.withLock({ $0 }), let lens,
-                  let screen = NSScreen.screens.first(where: { $0.number == lens.display })
-            else { return }
-            let capture = Capture(number: number, engine: engine, scale: Int(lens.scale))
-            self.lens?.capture = capture
+            guard number == wanted.withLock({ $0 }), let window = lens?.window else { return }
+            let capture = Capture(number: number, engine: engine, display: window.display, area: window.place)
+            lens?.capture = capture
             do {
-                try await capture.start(area: lens.window.area, on: screen)
+                try await capture.start()
             } catch {
                 stopped(number, error)
             }
@@ -195,15 +195,28 @@ extension NSScreen {
         return loaded
     }
 
-    func show(_ patches: [Patch], on picture: CVPixelBuffer?, from number: Int) {
-        guard number == wanted.withLock({ $0 }), let lens else { return }
-        lens.window.show(patches, on: picture, scale: lens.scale)
+    /// Shows what is newest where the lens is now.
+    func show() {
+        let shot = newest()
+        lens?.window.show(shot.number == wanted.withLock { $0 } ? shot : Shot())
     }
 
-    /// A read of the capture `number` ended. It succeeds too when there was nothing to read.
-    func read(_ number: Int, succeeded: Bool) {
+    /// A read of the capture `number` takes long.
+    func reading(_ number: Int) {
+        if number == wanted.withLock({ $0 }) { lens?.window.status = .reading }
+    }
+
+    /// A read of the capture `number` ended. It succeeds too when there was nothing to read. Unless it was the `isLast`, there
+    /// may still be hanja in the lens that nobody has read.
+    func read(_ number: Int, succeeded: Bool, isLast: Bool) {
         guard number == wanted.withLock({ $0 }), let window = lens?.window else { return }
-        window.status = !succeeded ? .failed : window.isEmpty ? .empty : .shown
+        if !succeeded {
+            window.status = .failed
+        } else if !window.isEmpty {
+            window.status = .shown
+        } else if isLast {
+            window.status = .empty
+        }
     }
 
     func stopped(_ number: Int, _ error: any Error) {
@@ -226,15 +239,16 @@ extension NSScreen {
     @objc private func screensChanged() {
         if !selection.isEmpty { chose(nil) }
         guard let last = lens ?? away else { return }
-        guard let screen = NSScreen.screens.first(where: { $0.number == last.display }) else {
+        let display = last.window.display
+        guard let screen = NSScreen.screens.first(where: { $0.number == display.number }) else {
             closeLens()
             away = last
             return
         }
-        if lens != nil && screen.frame == last.screen && screen.backingScaleFactor == last.scale { return }
+        if lens != nil && Display(screen) == display { return }
         // The same place on the display, wherever the display is now.
         let moved = last.window.area.offsetBy(
-            dx: screen.frame.minX - last.screen.minX, dy: screen.frame.maxY - last.screen.maxY)
+            dx: screen.frame.minX - display.frame.minX, dy: screen.frame.maxY - display.frame.maxY)
         if let area = fit(moved) { place(area) } else { closeLens() }
     }
 
