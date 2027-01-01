@@ -216,9 +216,10 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate, Sendable {
                 MainActor.assumeIsolated { (NSApp.delegate as? App)?.read(number, succeeded: succeeded, isLast: isLast) }
             }
             if succeeded { return }
-            // No frame comes from a screen that stays as it is, so the next try has to come from here.
+            // No frame comes from a screen that stays as it is, so the next try has to come from here. This one can have read
+            // a frame of the capture after this.
             reads.asyncAfter(deadline: .now() + 2) { [self] in
-                if wanted.withLock({ $0 }) == self.number { read() }
+                if wanted.withLock({ $0 }) == number { read() }
             }
         }
     }

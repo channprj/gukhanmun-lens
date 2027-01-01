@@ -243,7 +243,7 @@ extension NSScreen {
         let display = last.window.display
         guard let screen = NSScreen.screens.first(where: { $0.number == display.number }) else {
             closeLens()
-            away = last
+            away = Lens(window: last.window)
             return
         }
         if lens != nil && Display(screen) == display { return }
