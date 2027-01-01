@@ -288,11 +288,45 @@ fn takes_no_border_of_a_table_for_the_paper() {
         }
         let patches = patches(&frame, &line, &spans("人民"));
         let colors: Vec<_> = patches.iter().map(|patch| patch.background).collect();
+        assert_eq!(colors, [[PAPER[2], PAPER[1], PAPER[0]]], "{gap}");
+    }
+}
+
+#[test]
+fn keeps_the_colors_of_a_badge_in_a_line() {
+    for padding in 6..9 {
+        let mut frame = frame(400, 60);
+        let text = "人民 한한한한한";
+        let line = write(&mut frame, text, 20, 20);
+        let blue = [232, 115, 26, 255];
+        for (x, y) in (16..44).flat_map(|y| (20 - padding..20 + 2 * SIZE - 1 + padding).map(move |x| (x, y)))
+        {
+            let is_text = frame.pixel(x, y) == BLACK;
+            set(&mut frame, x, y, if is_text { PAPER } else { blue });
+        }
+        let patches = patches(&frame, &line, &spans(text));
+        let colors: Vec<_> = patches.iter().map(|patch| patch.background).collect();
+        assert_eq!(colors, [[26, 115, 232]], "{padding}");
+    }
+}
+
+#[test]
+fn covers_all_of_a_word_behind_a_mark() {
+    for error in 0..8 {
+        let mut frame = frame(400, 60);
+        let mut line = write(&mut frame, "國·文", 20, 20);
+        let (mark, word) = (20 + SIZE, 20 + 2 * SIZE);
+        for (x, y) in (0..SIZE).flat_map(|y| (mark..word).map(move |x| (x, 20 + y))) {
+            let is_dot = (mark + 7..mark + 10).contains(&x) && (28..31).contains(&y);
+            set(&mut frame, x, y, if is_dot { BLACK } else { PAPER });
+        }
+        // Reading gives a center of the mark that is too close to the word, or in it.
+        line.centers[1] = (word - 4 + error) as f32;
+        let patches = patches(&frame, &line, &spans("國·文"));
         assert!(
-            colors
-                .iter()
-                .all(|color| *color == [PAPER[2], PAPER[1], PAPER[0]]),
-            "{gap}: {colors:?}"
+            (mark + 10..word).contains(&patches[1].rect.x),
+            "{error}: {:?}",
+            patches[1].rect
         );
     }
 }
@@ -365,6 +399,7 @@ fn leaves_what_it_should_not_change() {
     // A menu button, and text that looks like one.
     assert_eq!(count("三", 20, 20), 0);
     assert_eq!(count("三 차림표", 20, 20), 0);
+    assert_eq!(count("品 財務", 20, 20), 1);
     // Items of a document in hanja are numbered so.
     assert_eq!(count("三 財政", 20, 20), 2);
     assert_eq!(count("第三", 20, 20), 1);
