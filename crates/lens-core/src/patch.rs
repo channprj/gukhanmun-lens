@@ -249,8 +249,8 @@ fn patch(
 pub fn is_cut(ink: Rect, rect: Rect, frame: &Frame) -> bool {
     let all = frame.rect();
     let [left, right, ..] = near_edges(rect, all, NEAR);
-    left && ink.x <= rect.x + 1
-        || right && ink.right() + 1 >= rect.right()
+    left && ink.x <= rect.x
+        || right && ink.right() >= rect.right()
         || ink.y == all.y
         || ink.bottom() == all.bottom()
 }
