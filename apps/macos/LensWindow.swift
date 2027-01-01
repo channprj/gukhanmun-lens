@@ -107,6 +107,7 @@ struct Sides: OptionSet {
 private final class HolderView: NSView {
     weak var lens: LensWindow?
     private let title = NSTextField(labelWithString: "")
+    private let (bar, band, outline, inline) = (CALayer(), CALayer(), CALayer(), CALayer())
     private var hold: (sides: Sides, pointer: CGPoint, area: CGRect, hasMoved: Bool)?
     /// Whether the pointer is where a drag resizes the lens. The band shows it with its color, because the pointer keeps its
     /// shape over an app that is not in front.
@@ -116,6 +117,12 @@ private final class HolderView: NSView {
 
     init() {
         super.init(frame: .zero)
+        wantsLayer = true
+        [bar, band, outline, inline].forEach { layer?.addSublayer($0) }
+        [bar, band, outline].forEach { $0.cornerRadius = 5 }
+        bar.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        band.borderWidth = LensWindow.band
+        (outline.borderWidth, inline.borderWidth) = (1, 1)
         let closer = HeaderButton("xmark", "렌즈 닫기", #selector(App.closeLens))
         let setter = HeaderButton("gearshape", "설정", #selector(App.openSettings))
         title.font = .systemFont(ofSize: 12, weight: .medium)
@@ -202,27 +209,31 @@ private final class HolderView: NSView {
     override func mouseMoved(with event: NSEvent) { isOverBand = !sides(at: event).isEmpty }
     override func mouseExited(with event: NSEvent) { if hold == nil { isOverBand = false } }
 
-    override func draw(_ dirtyRect: NSRect) {
+    override func layout() {
+        super.layout()
+        needsDisplay = true
+    }
+
+    // Layers of one color take no memory. A picture of all of this would be as large as the lens, and new for each step of a
+    // side.
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         let inside = CGRect(
             x: LensWindow.band, y: LensWindow.band, width: bounds.width - 2 * LensWindow.band,
             height: bounds.height - LensWindow.band - LensWindow.header)
-        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
-        let shape = outline.copy() as! NSBezierPath
-        shape.append(NSBezierPath(rect: inside))
-        shape.windingRule = .evenOdd
-        NSColor.windowBackgroundColor.setFill()
-        shape.fill()
-        if isOverBand {
-            let band = outline.copy() as! NSBezierPath
-            band.append(NSBezierPath(rect: bounds.insetBy(dx: LensWindow.band, dy: LensWindow.band)))
-            band.windingRule = .evenOdd
-            NSColor.controlAccentColor.setFill()
-            band.fill()
-        }
+        bar.frame = CGRect(x: 0, y: inside.maxY, width: bounds.width, height: LensWindow.header)
+        bar.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        band.frame = bounds
+        band.borderColor = (isOverBand ? NSColor.controlAccentColor : .windowBackgroundColor).cgColor
         // One line on each side, so that the band shows on a page of its own color.
-        NSColor.tertiaryLabelColor.setStroke()
-        outline.stroke()
-        NSBezierPath(rect: inside.insetBy(dx: -0.5, dy: -0.5)).stroke()
+        for (line, frame) in [(outline, bounds), (inline, inside.insetBy(dx: -1, dy: -1))] {
+            line.frame = frame
+            line.borderColor = NSColor.tertiaryLabelColor.cgColor
+        }
+        CATransaction.commit()
     }
 }
 
