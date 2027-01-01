@@ -409,7 +409,7 @@ fn reads_a_change_at_once_while_something_else_moves() {
 }
 
 #[test]
-fn reads_what_scrolls_in_at_once() {
+fn reads_only_what_scrolls_in() {
     let mut page = frame(400, 1500);
     let hanja = ["國", "文", "歷", "史", "化", "大", "韓", "民"];
     for row in 0..36 {
@@ -430,15 +430,44 @@ fn reads_what_scrolls_in_at_once() {
         let square = spin(&mut frame, 360, 10, n);
         screen.follow(frame, at(n));
         let places = screen.take(at(n));
-        let bottom = Rect {
+        let text = |y: u32, height: u32| Rect {
             x: 0,
-            y: 290,
+            y,
             width: 300,
-            height: 10,
+            height,
         };
-        assert!(is_in(&places, bottom), "frame {n}");
+        // Every tenth of a second, so that a line is not read anew in every frame.
+        assert_eq!(is_in(&places, text(290, 10)), n % 3 == 0, "frame {n}");
+        assert_eq!(is_in(&places, text(0, 240)), n == 0, "frame {n}");
         assert_eq!(is_in(&places, square), n == 0, "frame {n}");
     }
+}
+
+#[test]
+fn reads_a_line_again_when_it_leaves_the_edge() {
+    let mut page = frame(400, 400);
+    let line = write(&mut page, "國文의 글", 20, 276);
+    let part = |y: u32| {
+        page.part(Rect {
+            x: 0,
+            y,
+            width: 400,
+            height: 300,
+        })
+    };
+    let mut screen = Screen::new(at(0));
+    screen.follow(part(0), at(0));
+    screen.take(at(0));
+    screen.add(vec![reading(&part(0), &line)], &part(0), at(0));
+    assert_eq!(screen.known().len(), 1);
+
+    screen.follow(part(40), at(9));
+    let places = screen.take(at(9));
+    let now = Rect {
+        y: line.rect.y - 40,
+        ..line.rect
+    };
+    assert!(is_in(&places, now));
 }
 
 #[test]

@@ -17,6 +17,8 @@ const REACH: usize = 3;
 /// The least time between two readings of what moved. A bar that runs along a track leaves something at rest in every
 /// frame.
 const PAUSE: Duration = Duration::from_millis(500);
+/// The least time between any two readings. A page that scrolls shows a little more of its next line in every frame.
+const GAP: Duration = Duration::from_millis(100);
 /// Places of the old frame that are looked for in the new one. Some hold what moves by itself or is gone.
 const STRIPS: usize = 8;
 /// Wide enough for a few characters, so that text is found only where it is.
@@ -29,8 +31,9 @@ pub struct Screen {
     /// Row by row.
     tiles: Vec<Tile>,
     columns: usize,
-    /// When what moved may be read again.
+    /// When anything may be read again, and when what moved may.
     turn: Instant,
+    moving_turn: Instant,
 }
 
 struct Tile {
@@ -55,6 +58,7 @@ impl Screen {
             tiles: Vec::new(),
             columns: 0,
             turn: now,
+            moving_turn: now,
         }
     }
 
@@ -80,26 +84,54 @@ impl Screen {
         }
 
         let mut changed = self.changed(&old);
-        self.known = follow_where(known, &old, &new, |rect| {
+        let distance = self.scrolled(&old, &changed);
+        let lines: Vec<Rect> = known.iter().map(|reading| reading.rect).collect();
+        self.known = follow_where(known, &old, &new, distance, |rect| {
             // Only what is in the line counts where a tile holds more.
             let tiles = changed.iter().map(|&at| &self.tiles[at]);
             let mut parts = tiles.filter_map(|tile| Some((tile, tile.rect.common(&rect)?)));
             parts.all(|(tile, part)| tile.looks_same(part, &old, &new))
         });
+        let was_unread: Vec<bool> = self.tiles.iter().map(|tile| tile.is_unread).collect();
         for &at in &changed {
             let tile = &mut self.tiles[at];
             (tile.is_unread, tile.look) = (true, None);
         }
-        let distance = self.scrolled(&old, &changed);
         if distance != 0 {
             // What scrolled did not move by itself, and can be read at once.
             changed.retain(|&at| {
-                let has_scrolled = has_scrolled(self.tiles[at].rect, &old, &new, distance);
-                self.tiles[at].is_moving &= !has_scrolled;
-                !has_scrolled
+                let Some(top) = came_from(self.tiles[at].rect, &old, &new, distance) else {
+                    return true;
+                };
+                let tile = &mut self.tiles[at];
+                tile.is_moving = false;
+                // What was read before it scrolled does not have to be searched again.
+                tile.is_unread = top.is_none_or(|top| {
+                    let rows = top / TILE..(top + tile.rect.height).div_ceil(TILE);
+                    let mut from = rows.map(|row| row as usize * self.columns + at % self.columns);
+                    from.any(|at| was_unread[at])
+                });
+                false
             });
+            self.look_for_lost(lines, distance);
         }
         self.note(&changed, now);
+    }
+
+    /// Has the lines read again that scrolled with the screen but are not known any more. The edge may have cut them.
+    fn look_for_lost(&mut self, lines: Vec<Rect>, distance: i32) {
+        for line in lines {
+            let bottom = line.bottom().saturating_add_signed(distance);
+            let y = line.y.saturating_add_signed(distance);
+            let height = bottom - y;
+            let line = Rect { y, height, ..line };
+            if !self.known.iter().any(|reading| reading.rect == line) {
+                let tiles = self.tiles.iter_mut();
+                tiles
+                    .filter(|tile| tile.rect.touches(&line))
+                    .for_each(|tile| tile.is_unread = true);
+            }
+        }
     }
 
     /// The tiles that differ from `old`, except in their colors only.
@@ -206,13 +238,14 @@ impl Screen {
 
     /// The places to read now. They count as read from here on.
     pub fn take(&mut self, now: Instant) -> Vec<Rect> {
-        let turn = self.turn;
+        let (turn, moving_turn) = (self.turn, self.moving_turn);
         let tiles = self.tiles.iter_mut();
-        let due = tiles.filter(|tile| tile.due(turn).is_some_and(|due| due <= now));
+        let due = tiles.filter(|tile| tile.due(turn, moving_turn).is_some_and(|due| due <= now));
         due.map(|tile| {
             tile.is_unread = false;
+            self.turn = now + GAP;
             if std::mem::take(&mut tile.is_moving) {
-                self.turn = now + PAUSE;
+                self.moving_turn = now + PAUSE;
             }
             tile.rect
         })
@@ -221,7 +254,8 @@ impl Screen {
 
     /// When there is a place to read, if nothing changes until then.
     pub fn next(&self) -> Option<Instant> {
-        self.tiles.iter().filter_map(|tile| tile.due(self.turn)).min()
+        let due = |tile: &Tile| tile.due(self.turn, self.moving_turn);
+        self.tiles.iter().filter_map(due).min()
     }
 }
 
@@ -236,13 +270,13 @@ impl Tile {
         looks_same(part, row, new)
     }
 
-    fn due(&self, turn: Instant) -> Option<Instant> {
+    fn due(&self, turn: Instant, moving_turn: Instant) -> Option<Instant> {
         let due = if self.is_moving {
-            turn.max(self.changed + REST)
+            moving_turn.max(self.changed + REST)
         } else {
             self.changed
         };
-        self.is_unread.then_some(due)
+        self.is_unread.then_some(due.max(turn))
     }
 }
 
@@ -270,10 +304,11 @@ fn around(at: usize, reach: usize, columns: usize, count: usize) -> impl Iterato
         .flat_map(move |y| near(at % columns, columns).map(move |x| y * columns + x))
 }
 
-/// Whether `rect` shows what was `distance` higher in `old`, or came in over its edge.
-fn has_scrolled(rect: Rect, old: &Frame, new: &Frame, distance: i32) -> bool {
-    match rect.y.checked_add_signed(-distance) {
-        Some(y) if y + rect.height <= old.height => is_same(rect, new, old, y),
-        _ => true,
+/// The top in `old` of what `rect` shows, when it scrolled by `distance`. `Some(None)` when it came in over the edge.
+fn came_from(rect: Rect, old: &Frame, new: &Frame, distance: i32) -> Option<Option<u32>> {
+    let top = rect.y.checked_add_signed(-distance);
+    match top.filter(|top| top + rect.height <= old.height) {
+        Some(top) => is_same(rect, new, old, top).then_some(Some(top)),
+        None => Some(None),
     }
 }

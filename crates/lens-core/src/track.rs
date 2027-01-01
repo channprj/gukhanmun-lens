@@ -9,23 +9,25 @@ use crate::{Frame, Patch, Reading, Rect};
 
 /// The readings whose text is still on the screen, at the height where they are now and in the colors of now.
 pub fn follow(known: Vec<Reading>, old: &Frame, new: &Frame) -> Vec<Reading> {
-    follow_where(known, old, new, |rect| {
+    follow_where(known, old, new, 0, |rect| {
         let is_same = |tile: Rect| looks_same(tile, |y| old.row(tile.x..tile.right(), y), new);
         rect.bottom() <= new.height && tiles(rect).all(is_same)
     })
 }
 
-/// Like `follow`, where `is_still` says whether a place shows the same but for its colors.
+/// Like `follow`, where `is_still` says whether a place shows the same but for its colors. Lines that could be in more
+/// than one place went `distance` down.
 pub fn follow_where(
     known: Vec<Reading>,
     old: &Frame,
     new: &Frame,
+    distance: i32,
     is_still: impl Fn(Rect) -> bool,
 ) -> Vec<Reading> {
     if old.width != new.width {
         return Vec::new();
     }
-    let mut last = 0;
+    let mut last = distance;
     known
         .into_iter()
         .filter_map(|reading| {
