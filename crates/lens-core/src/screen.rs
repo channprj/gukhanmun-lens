@@ -32,6 +32,8 @@ pub struct Screen {
     /// Row by row.
     tiles: Vec<Tile>,
     columns: usize,
+    /// How far down the screen went since the places to read were taken.
+    scrolled: i32,
     /// When anything may be read again, and when what moved may.
     turn: Instant,
     moving_turn: Instant,
@@ -58,6 +60,7 @@ impl Screen {
             known: Vec::new(),
             tiles: Vec::new(),
             columns: 0,
+            scrolled: 0,
             turn: now,
             moving_turn: now,
         }
@@ -78,14 +81,15 @@ impl Screen {
         let known = std::mem::take(&mut self.known);
         let new = self.frame.clone();
         if (old.width, old.height) != (new.width, new.height) {
-            self.known = follow(known, &old, &new);
+            self.known = follow(known, &old, &new, 0);
             self.tiles = tiles(&new, now);
             self.columns = new.width.div_ceil(TILE) as usize;
             return;
         }
 
         let changed = self.changed(&old);
-        let distance = self.scrolled(&old, &changed);
+        let distance = self.distance(&old, &changed);
+        self.scrolled += distance;
         // What scrolled did not move by itself, and can be read at once.
         let (mut scrolled, mut moved) = (Vec::new(), Vec::new());
         for at in changed {
@@ -102,7 +106,9 @@ impl Screen {
             let changed = scrolled.iter().map(|(at, _)| at).chain(&moved);
             let tiles = changed.map(|&at| &self.tiles[at]);
             let mut parts = tiles.filter_map(|tile| Some((tile, tile.rect.common(&rect)?)));
-            parts.all(|(tile, part)| tile.looks_same(part, &old, &new))
+            parts
+                .all(|(tile, part)| tile.looks_same(part, &old, &new))
+                .then_some(0)
         });
         // A line can come to where another stayed that says the same.
         let mut places = HashSet::new();
@@ -172,7 +178,7 @@ impl Screen {
     }
 
     /// How far down the screen scrolled what was in the tiles `changed` of `old`, or 0.
-    fn scrolled(&self, old: &Frame, changed: &[usize]) -> i32 {
+    fn distance(&self, old: &Frame, changed: &[usize]) -> i32 {
         let strips = changed.iter().step_by(changed.len() / STRIPS + 1).map(|&at| {
             let rect = self.tiles[at].rect;
             let width = STRIP_WIDTH.min(old.width - rect.x);
@@ -223,7 +229,8 @@ impl Screen {
             patches: Vec::new(),
             is_whole: false,
         });
-        self.known.extend(follow(lines.collect(), frame, &self.frame));
+        let lines = follow(lines.collect(), frame, &self.frame, self.scrolled);
+        self.known.extend(lines);
     }
 
     /// Has the lines read again that were expected and are still on the screen, but whose reading was not for what they
@@ -236,7 +243,8 @@ impl Screen {
 
     /// Adds lines read from `frame`, which may be older than the newest one.
     pub fn add(&mut self, readings: Vec<Reading>, frame: &Frame) {
-        add(&mut self.known, follow(readings, frame, &self.frame));
+        let readings = follow(readings, frame, &self.frame, self.scrolled);
+        add(&mut self.known, readings);
     }
 
     /// Whether some of what `line` holds in `frame` is still on the newest one. Only one end of it may move, as with a
@@ -248,7 +256,7 @@ impl Screen {
             patches: Vec::new(),
             is_whole: true,
         });
-        !follow(halves.into(), frame, &self.frame).is_empty()
+        !follow(halves.into(), frame, &self.frame, self.scrolled).is_empty()
     }
 
     /// Has `places` read again, after a while.
@@ -262,6 +270,7 @@ impl Screen {
 
     /// The places to read now. They count as read from here on.
     pub fn take(&mut self, now: Instant) -> Vec<Rect> {
+        self.scrolled = 0;
         let (turn, moving_turn) = (self.turn, self.moving_turn);
         let tiles = self.tiles.iter_mut();
         let due = tiles.filter(|tile| tile.due(turn, moving_turn).is_some_and(|due| due <= now));

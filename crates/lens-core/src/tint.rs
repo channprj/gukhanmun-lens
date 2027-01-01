@@ -74,12 +74,13 @@ pub fn looks_same<'a>(tile: Rect, old: impl Fn(u32) -> &'a [[u8; 4]], new: &Fram
     })
 }
 
-/// Gives `patch` the colors that the screen has now where it had those of the patch in `old`.
-pub fn recolor(patch: &mut Patch, old: &Frame, new: &Frame) {
-    let rect = patch.rect;
+/// Gives `patch`, which was at `before` in `old`, the colors that the screen has now where it had those of the patch.
+pub fn recolor(patch: &mut Patch, before: Rect, old: &Frame, new: &Frame) {
+    let now = patch.rect;
     for color in [&mut patch.foreground, &mut patch.background] {
-        let rows =
-            (rect.y..rect.bottom()).map(|y| [old, new].map(|frame| frame.row(rect.x..rect.right(), y)));
+        let rows = (0..now.height).map(|y| {
+            [(old, before), (new, now)].map(|(frame, rect)| frame.row(rect.x..rect.right(), rect.y + y))
+        });
         let pixels = rows.flat_map(|[old, new]| old.iter().zip(new));
         let closest = pixels.min_by_key(|(old, _)| distance(rgb(**old), *color));
         *color = closest.map_or(*color, |(_, new)| rgb(*new));
