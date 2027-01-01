@@ -46,16 +46,11 @@ impl View {
 
     /// Whether `picture` is what this holds.
     pub fn shows(&self, picture: Picture) -> bool {
-        let height = picture.rect.height as usize;
+        let Rect { x, y, width, .. } = picture.rect;
         self.frame.rect() == picture.rect
-            && bands(picture).all(|Band { top, rows, prints }| {
-                let mut old = self.prints.chunks_exact(height);
-                let mut new = prints.iter();
-                new.all(|new| {
-                    old.next()
-                        .is_some_and(|old| old[top..][..rows.len()] == new[..rows.len()])
-                })
-            })
+            && (y..)
+                .zip(picture.rows())
+                .all(|(y, row)| self.frame.row(x..x + width, y) == row)
     }
 
     /// Takes over `picture`. Rows that are here already are not copied. None while someone still holds the frame.

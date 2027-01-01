@@ -883,6 +883,31 @@ fn reads_a_line_again_when_it_comes_out_from_under_a_header() {
 }
 
 #[test]
+fn reads_a_line_in_the_box_of_another_once() {
+    let (frame, known) = screen(&["國文의 글과 歷史의 글"], 60);
+    let inner = Rect {
+        x: 60,
+        width: 40,
+        ..known[0].rect
+    };
+    let mut screen = Screen::new(at(0));
+    screen.follow(frame.picture(), at(0));
+    screen.take(at(0));
+    screen.add(known, &frame);
+    screen.expect(&[inner], &frame);
+    screen.add(
+        vec![Reading {
+            rect: inner,
+            patches: Vec::new(),
+            is_whole: true,
+        }],
+        &frame,
+    );
+    screen.finish();
+    assert_eq!(screen.next(), None);
+}
+
+#[test]
 fn reads_only_what_scrolls_in_below_a_header_that_stays() {
     let mut page = frame(400, 900);
     for row in 0..20 {

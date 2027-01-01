@@ -319,9 +319,9 @@ pub fn is_cut(ink: Rect, rect: Rect, frame: &Frame) -> bool {
     let all = frame.rect();
     let [left, right, top, bottom] = near_edges(rect, all, NEAR, NEAR);
     let is_end_cut = if rect.is_column() {
-        top && ink.y <= rect.y + 1 || bottom && ink.bottom() + 1 >= rect.bottom()
+        top && ink.y <= rect.y || bottom && ink.bottom() >= rect.bottom()
     } else {
-        left && ink.x <= rect.x + 1 || right && ink.right() + 1 >= rect.right()
+        left && ink.x <= rect.x || right && ink.right() >= rect.right()
     };
     is_end_cut || near_edges(ink, all, 0, 0).contains(&true)
 }
