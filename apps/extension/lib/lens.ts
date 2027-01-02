@@ -1,5 +1,15 @@
-// Converts and restores a page. It may run again on the same page; the last value says whether the page is converted.
-globalThis.gukhanmunLens ??= (() => {
+import type { Message } from "./message";
+
+declare global {
+  interface Document {
+    readonly prerendering: boolean | undefined;
+  }
+
+  var gukhanmunLens: { readonly active: boolean; turn(on: boolean): void } | undefined;
+}
+
+/** Converts and restores the page. Scripts that run on a page later, or again, find the same one. */
+export const lens = (globalThis.gukhanmunLens ??= (() => {
   const HANJA = /\p{Script=Han}/u;
   const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
   const HANGUL = /\p{Script=Hangul}/u;
@@ -38,7 +48,7 @@ globalThis.gukhanmunLens ??= (() => {
   function change(node: Text, after: string) {
     changed.set(node, { before: node.data, after });
     node.data = after;
-    if (!told) chrome.runtime.sendMessage<Message>("changed");
+    if (!told) browser.runtime.sendMessage<Message>("changed");
     told = true;
   }
 
@@ -85,7 +95,7 @@ globalThis.gukhanmunLens ??= (() => {
 
   async function replace(nodes: Text[]) {
     const before = nodes.map((node) => node.data);
-    const after = await chrome.runtime.sendMessage<Message, string[] | null>(before);
+    const after = await browser.runtime.sendMessage<Message, string[] | null>(before);
     if (!after || !active) return;
     nodes.forEach((node, i) => {
       // The page may have changed the text while it was being converted.
@@ -99,13 +109,13 @@ globalThis.gukhanmunLens ??= (() => {
   );
 
   function report() {
-    if (window === top) chrome.runtime.sendMessage<Message>(active ? "on" : "off");
+    if (window === top) browser.runtime.sendMessage<Message>(active ? "on" : "off");
   }
 
   if (window === top) {
     // The badge is gone when the back button brings the page back.
     addEventListener("pageshow", (event) => event.persisted && report());
-    addEventListener("pagehide", () => active && chrome.runtime.sendMessage<Message>("left"));
+    addEventListener("pagehide", () => active && browser.runtime.sendMessage<Message>("left"));
   }
 
   return {
@@ -130,6 +140,4 @@ globalThis.gukhanmunLens ??= (() => {
       }
     },
   };
-})();
-
-globalThis.gukhanmunLens.active;
+})());

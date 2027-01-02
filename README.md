@@ -22,13 +22,13 @@
 Node 24 이상과 pnpm이 필요합니다.
 
 ```sh
-cd apps/chrome
+cd apps/extension
 pnpm install
 pnpm build
 ```
 
 1. 브라우저에서 `chrome://extensions`를 열고 **개발자 모드**를 켭니다.
-2. **압축해제된 확장 프로그램을 로드합니다**를 눌러 `apps/chrome/dist` 폴더를 고릅니다.
+2. **압축해제된 확장 프로그램을 로드합니다**를 눌러 `apps/extension/dist/chrome` 폴더를 고릅니다.
 3. 국한문 페이지에서 도구 막대의 아이콘이나 `Alt+Shift+H`를 누릅니다. 다시 누르면 원래 글자로 돌아갑니다.
 
 한 번 켠 사이트는 기억합니다. 새로고침하거나 다른 페이지로 옮기거나 다음에 다시 와도 켜져 있고, 그 사이트에서 끄면 잊습니다.
@@ -100,10 +100,10 @@ sh scripts/check.sh
 |---|---|
 | `rust` | 서식, clippy, 시험 |
 | `macos` | 앱 빌드, 단축키와 설정 창 |
-| `chrome` | 실제 Chrome에서 확장 프로그램 |
+| `extension` | 실제 Chrome에서 확장 프로그램 |
 | `linux` | x86_64 Linux 컨테이너에서 `rust`와 같은 것. OrbStack이나 Docker가 켜져 있어야 합니다 |
 
-`sh scripts/check.sh chrome`처럼 이름을 붙이면 그 부분만 돌립니다. Mac이 아니면 `rust`만 돌립니다. Windows는 이 명령으로
+`sh scripts/check.sh extension`처럼 이름을 붙이면 그 부분만 돌립니다. Mac이 아니면 `rust`만 돌립니다. Windows는 이 명령으로
 확인하지 못하므로, 거기서 달라질 수 있는 변경은 Windows에서 `cargo test --workspace --locked`로 확인합니다.
 
 push할 때마다 저절로 돌리고 실패하면 멈추게 하려면 한 번 설정해 둡니다. Git 2.54 이상이 필요합니다.
@@ -162,7 +162,7 @@ target/shortcuts
 확장 프로그램은 실제 Chrome에서 확인합니다. 다른 브라우저는 `CHROME`에 실행 파일의 경로를 적습니다.
 
 ```sh
-cd apps/chrome
+cd apps/extension
 pnpm test
 ```
 
@@ -183,7 +183,7 @@ AI를 써서 기여할 때는 먼저 [AI 사용 정책](AI_POLICY.md)을 읽어 
 
 macOS에서 글자를 읽는 모델은 Apache-2.0입니다. 출처와 고친 점은 [NOTICE.md](crates/lens-ocr/coreml/NOTICE.md)에 있습니다.
 
-확장 프로그램에 든 것의 출처와 라이선스는 [NOTICE.md](apps/chrome/static/NOTICE.md)에, 다루는 정보는 [개인정보처리방침](PRIVACY.md)에
+확장 프로그램에 든 것의 출처와 라이선스는 [NOTICE.md](apps/extension/public/NOTICE.md)에, 다루는 정보는 [개인정보처리방침](PRIVACY.md)에
 있습니다.
 
 확장 프로그램과 데스크톱 앱의 아이콘은 [Gukhanmun 로고](https://github.com/dahlia/gukhanmun/tree/main/artwork)입니다. © 2026 Hong Minhee(洪民憙),

@@ -1,6 +1,11 @@
-// Says at the top of the page that its text was changed. The light that runs around the border is the timer: it takes
-// three seconds, and it waits while the pointer or the focus is on the toast. One that is leaving is inert.
-if (!document.querySelector("gukhanmun-lens-toast:not([inert])")) {
+/**
+ * Says at the top of the page that its text was changed. The light that runs around the border is the timer: it takes
+ * three seconds, and it waits while the pointer or the focus is on the toast. One that is leaving is inert.
+ * The settings page shows it as a sample, without any text to restore.
+ */
+export function showToast(restore?: () => void) {
+  if (document.querySelector("gukhanmun-lens-toast:not([inert])")) return;
+
   const style = new CSSStyleSheet();
   style.replaceSync(`
     :host {
@@ -233,8 +238,7 @@ if (!document.querySelector("gukhanmun-lens-toast:not([inert])")) {
   });
   original.addEventListener("click", () => {
     leave();
-    // The settings page shows the toast as a sample and has no text to restore.
-    if (location.protocol !== "chrome-extension:") chrome.runtime.sendMessage<Message>("toggle");
+    restore?.();
   });
   host.addEventListener("leave", leave);
 

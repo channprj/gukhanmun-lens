@@ -3,4 +3,5 @@
 .venv/
 node_modules/
 target/
-/apps/chrome/dist/
+/apps/extension/.wxt/
+/apps/extension/dist/

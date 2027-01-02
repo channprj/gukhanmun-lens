@@ -1,4 +1,8 @@
-import init, { WasmGukhanmun } from "./gukhanmun_wasm.js";
+import standard from "@gukhanmun/stdict-fst/stdict.fst?url&no-inline";
+
+import corrections from "../../../crates/lens-gukhanmun/readings.gukfst?url&no-inline";
+// The package chooses between its builds with import(), which a service worker cannot run.
+import init, { WasmGukhanmun } from "../node_modules/@gukhanmun/wasm/dist/wasm/web/gukhanmun_wasm.js";
 
 // The same readings as the gukhanmun program in the desktop lens. The loanword dictionary stays out because it
 // reads Korean words as foreign names: 平和會義 becomes 다이라화회의.
@@ -25,13 +29,11 @@ const YEAR = new RegExp(`(?<=${NUMBER}\\s?)年(?!齡|輩|俸|鑑|譜|長者|少�
 // 一兩日 is not money.
 const MONEY = new RegExp(`(?<=${NUMBER})兩(?![\\u{3400}-\\u{9fff}\\u{f900}-\\u{faff}\\u{20000}-\\u{3ffff}])`, "gu");
 
-/** Returns a function from mixed-script text to hangul. `read(name)` gives the bytes of a file of the extension. */
-export async function loadConverter(read: (name: string) => Promise<ArrayBuffer>) {
+/** Returns a function from mixed-script text to hangul. */
+export async function loadConverter() {
+  const read = async (file: string) => (await fetch(file)).arrayBuffer();
   // An earlier dictionary wins: readings.gukfst corrects stdict.fst, which reads 八日 as 파일.
-  const [wasm, ...dictionaries] = await Promise.all(
-    ["gukhanmun_wasm_bg.wasm", "readings.gukfst", "stdict.fst"].map(read),
-  );
-  await init({ module_or_path: wasm });
+  const [, ...dictionaries] = await Promise.all([init(), read(corrections), read(standard)]);
   const converter = new WasmGukhanmun(
     OPTIONS,
     dictionaries.map((bytes) => ({ format: "fst", bytes: new Uint8Array(bytes) })),

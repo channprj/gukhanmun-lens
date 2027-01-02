@@ -1,5 +1,5 @@
 #!/bin/sh
-# Checks everything, all parts at once, or one part: sh scripts/check.sh [rust|macos|chrome|linux]
+# Checks everything, all parts at once, or one part: sh scripts/check.sh [rust|macos|extension|linux]
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -16,8 +16,8 @@ macos() {
     target/shortcuts
 }
 
-chrome() {
-    cd apps/chrome
+extension() {
+    cd apps/extension
     pnpm install --frozen-lockfile
     pnpm test
 }
@@ -33,19 +33,19 @@ linux() {
 
 case "$#:${1:-}" in
     0:) ;;
-    1:rust | 1:macos | 1:chrome | 1:linux)
+    1:rust | 1:macos | 1:extension | 1:linux)
         set -x
         "$1"
         exit
         ;;
     *)
-        echo "usage: check.sh [rust|macos|chrome|linux]" >&2
+        echo "usage: check.sh [rust|macos|extension|linux]" >&2
         exit 2
         ;;
 esac
 
 parts=rust
-[ "$(uname)" != Darwin ] || parts="rust macos chrome linux"
+[ "$(uname)" != Darwin ] || parts="rust macos extension linux"
 
 mkdir -p target
 # Background jobs ignore Ctrl-C, so pass it on.

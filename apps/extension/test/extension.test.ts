@@ -34,7 +34,7 @@ before(async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-  browser = await launch(join(import.meta.dirname, "../dist"));
+  browser = await launch(join(import.meta.dirname, "../dist/chrome"));
   page = await browser.open(url);
 });
 

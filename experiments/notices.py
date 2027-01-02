@@ -1,7 +1,7 @@
 """Prints the licenses of the Rust crates inside a Gukhanmun build, for the notices that go with it.
 
 Needs the source of the version in assets.lock:
-    python3 experiments/notices.py path/to/gukhanmun gukhanmun-wasm wasm32-unknown-unknown > apps/chrome/static/THIRD-PARTY.txt
+    python3 experiments/notices.py path/to/gukhanmun gukhanmun-wasm wasm32-unknown-unknown > apps/extension/public/THIRD-PARTY.txt
 """
 import json
 import subprocess

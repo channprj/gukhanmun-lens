@@ -1,4 +1,5 @@
-import { readSettings, type Sites } from "./settings.js";
+import { readSettings, type Sites } from "../../lib/settings";
+import { showToast } from "../../lib/toast";
 
 const HANJA = "國漢文混用으로 쓴 大韓民國의 歷史";
 const HANGUL = "국한문혼용으로 쓴 대한민국의 역사";
@@ -62,7 +63,7 @@ function readDomain(text: string) {
 async function changeSites(change: (sites: Sites) => void) {
   const { sites } = await readSettings();
   change(sites);
-  await chrome.storage.local.set({ sites });
+  await browser.storage.local.set({ sites });
 }
 
 function makeRow(host: string) {
@@ -103,8 +104,8 @@ async function render() {
 for (const id of ["remember", "toast"]) {
   const box = $<HTMLInputElement>(`#${id}`);
   box.addEventListener("change", async () => {
-    await chrome.storage.local.set({ [id]: box.checked });
-    if (id === "toast" && box.checked) document.head.append(element("script", { src: "toast.js" }));
+    await browser.storage.local.set({ [id]: box.checked });
+    if (id === "toast" && box.checked) showToast();
   });
 }
 
@@ -132,6 +133,6 @@ form.addEventListener("submit", async (event) => {
   row.animate([{ backgroundColor: "var(--glow)" }, {}], 1200);
 });
 
-chrome.storage.onChanged.addListener(render);
+browser.storage.onChanged.addListener(render);
 await render();
 document.body.classList.add("ready");
