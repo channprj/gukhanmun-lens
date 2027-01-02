@@ -8,7 +8,7 @@
 
 | | 상태 |
 |---|---|
-| 브라우저 확장 프로그램 | 웹 페이지의 한자를 바꿉니다. Chromium 기반 브라우저와 Firefox에서 아래 방법으로 설치해 쓸 수 있습니다 |
+| 브라우저 확장 프로그램 | 웹 페이지의 한자를 바꿉니다. Chromium 기반 브라우저, Firefox, Mac의 Safari에서 아래 방법으로 설치해 쓸 수 있습니다 |
 | 데스크톱 렌즈 | 화면 위에 올려 이미지와 다른 앱의 글자까지 바꿉니다. macOS에서 아래 방법으로 직접 빌드해 쓸 수 있습니다. 내려받는 파일은 아직 없습니다 |
 
 - [기술 스택](docs/STACK.md): 무엇을 왜 골랐는지, 측정값과 남은 위험
@@ -16,8 +16,8 @@
 
 ## 브라우저 확장 프로그램
 
-Chrome, Brave, Edge, 웨일처럼 Chromium을 바탕으로 만든 120 버전 이상의 브라우저와 Firefox 153 이상을 지원합니다. Safari에서는
-아직 쓸 수 없습니다.
+Chrome, Brave, Edge, 웨일처럼 Chromium을 바탕으로 만든 120 버전 이상의 브라우저와 Firefox 153 이상, Mac의 Safari 18.4 이상을
+지원합니다.
 
 Node 24 이상과 pnpm이 필요합니다.
 
@@ -39,6 +39,14 @@ pnpm build
 
 Firefox는 Mozilla가 서명하지 않은 확장 프로그램을 끌 때 지우므로, 다시 켜면 한 번 더 불러와야 합니다.
 
+**Safari**
+
+1. **Safari > 설정 > 고급**에서 **웹 개발자를 위한 기능 보기**를 켭니다.
+2. 새로 생긴 개발자 탭에서 **임시 확장 프로그램 추가…**를 눌러 `apps/extension/dist/safari` 폴더를 고르고 암호로 확인합니다.
+3. 누르지 않아도 켜지게 하려면 **확장 프로그램** 탭에서 국한문 렌즈에 **모든 웹사이트에서 항상 허용…**을 누릅니다.
+
+Safari는 이렇게 넣은 확장 프로그램을 끌 때, 또는 24시간 뒤에 지웁니다.
+
 ### 쓰는 법
 
 국한문 페이지에서 도구 막대의 아이콘이나 `Alt+Shift+H`를 누릅니다. 다시 누르면 원래 글자로 돌아갑니다. Firefox에서는 아이콘이
@@ -48,7 +56,8 @@ Firefox는 Mozilla가 서명하지 않은 확장 프로그램을 끌 때 지우�
 글자를 바꾸면 화면 위 가운데에 3초 동안 알림이 뜹니다. 마우스를 올려 두면 사라지지 않고, 원래 글자로 되돌리는 버튼이 나옵니다.
 
 도구 막대의 아이콘을 오른쪽 클릭하고 **옵션**을 누르면 설정이 열립니다. Firefox에서는 **확장 기능 관리**를 누르고
-점 세 개 메뉴에서 **설정**을 고릅니다.
+점 세 개 메뉴에서 **설정**을 고릅니다. Safari에서는 **Safari > 설정 > 확장 프로그램**에서 국한문 렌즈를 고르면 설정을 여는
+버튼이 있습니다.
 
 - 사이트를 기억하는 기능과 알림을 따로 켜고 끕니다.
 - 도메인을 적으면 그 도메인과 하위 도메인에서 저절로 켜집니다.
@@ -114,7 +123,7 @@ sh scripts/check.sh
 |---|---|
 | `rust` | 서식, clippy, 시험 |
 | `macos` | 앱 빌드, 단축키와 설정 창 |
-| `extension` | 실제 Chrome과 Firefox에서 확장 프로그램 |
+| `extension` | 실제 Chrome과 Firefox, Safari가 쓰는 WebKit에서 확장 프로그램 |
 | `linux` | x86_64 Linux 컨테이너에서 `rust`와 같은 것. OrbStack이나 Docker가 켜져 있어야 합니다 |
 
 `sh scripts/check.sh extension`처럼 이름을 붙이면 그 부분만 돌립니다. Mac이 아니면 `rust`만 돌립니다. Windows는 이 명령으로
@@ -173,8 +182,9 @@ swiftc -wmo -swift-version 6 -target arm64-apple-macosx14.0 \
 target/shortcuts
 ```
 
-확장 프로그램은 실제 Chrome과 Firefox에서 확인합니다. Firefox는 시험할 때만 쓸 것을 `node_modules` 안에 내려받습니다. 다른
-브라우저는 `CHROME`이나 `FIREFOX`에 실행 파일의 경로를 적습니다.
+확장 프로그램은 실제 Chrome과 Firefox, 그리고 Safari가 쓰는 WebKit에서 확인합니다. macOS 15.4 이상이 필요합니다. Safari는 사람이
+직접 눌러야 확장 프로그램을 넣을 수 있어서, 작은 프로그램이 WebKit에 넣고 화면 밖의 창에서 돌립니다. Firefox는 시험할 때만 쓸 것을
+`node_modules` 안에 내려받습니다. 다른 브라우저는 `CHROME`이나 `FIREFOX`에 실행 파일의 경로를 적습니다.
 
 ```sh
 cd apps/extension

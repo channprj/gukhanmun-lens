@@ -9,17 +9,17 @@ export default defineConfig({
   manifest: ({ browser }) => ({
     name: "국한문 렌즈",
     description: "국한문 혼용 페이지의 한자를 한글로 바꿔 보여 줍니다. 인터넷 연결 없이 동작합니다.",
-    ...(browser === "firefox"
-      ? {
-          browser_specific_settings: {
-            gecko: {
-              id: "gukhanmun-lens@chann.dev",
-              strict_min_version: "153.0",
-              data_collection_permissions: { required: ["none"] },
-            },
-          },
-        }
-      : { minimum_chrome_version: "120" }),
+    ...(browser === "firefox" && {
+      browser_specific_settings: {
+        gecko: {
+          id: "gukhanmun-lens@chann.dev",
+          strict_min_version: "153.0",
+          data_collection_permissions: { required: ["none"] },
+        },
+      },
+    }),
+    ...(browser === "safari" && { browser_specific_settings: { safari: { strict_min_version: "18.4" } } }),
+    ...(browser === "chrome" && { minimum_chrome_version: "120" }),
     permissions: ["activeTab", "scripting", "storage"],
     host_permissions: ["*://*/*"],
     action: { default_title: "한자를 한글로 바꾸기" },

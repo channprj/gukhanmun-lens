@@ -22,8 +22,9 @@ async function toggle(tab: Tab) {
   const target = { tabId: tab.id, allFrames: true };
   let on: boolean;
   try {
-    const [page] = await browser.scripting.executeScript({ target, files: ["/page.js"] });
-    on = !page.result;
+    const frames = await browser.scripting.executeScript({ target, files: ["/page.js"] });
+    // Chrome answers for the page first, and WebKit for the frame that was done first.
+    on = !frames.find(({ frameId }) => frameId === 0)!.result;
     // Every frame gets the state of the page: a frame may already be on because its own site is.
     await browser.scripting.executeScript({ target, func: (on: boolean) => globalThis.gukhanmunLens?.turn(on), args: [on] });
   } catch {
@@ -65,19 +66,24 @@ function register() {
       const hosts = Object.keys(sites);
       // An IPv6 address has no subdomains, and one pattern that the browser rejects would leave every site off.
       const pages = (host: string) => `*://${host.startsWith("[") ? "" : "*."}${host}/*`;
-      await browser.scripting.unregisterContentScripts();
-      await browser.scripting.registerContentScripts(
-        hosts
-          .filter((host) => sites[host])
-          .map((host) => ({
-            id: `site ${host}`,
+      const wanted = hosts
+        .filter((host) => sites[host])
+        .map((host) => {
+          const off = hosts.filter((other) => !sites[other] && other.endsWith(`.${host}`));
+          return {
+            id: ["site", host, ...off].join(" "),
             matches: [pages(host)],
-            excludeMatches: hosts.filter((other) => !sites[other] && other.endsWith(`.${host}`)).map(pages),
+            excludeMatches: off.map(pages),
             js: ["auto.js"],
             allFrames: true,
             matchOriginAsFallback: true,
-          })),
-      );
+          };
+        });
+      // WebKit also runs a new script in the open pages, which may have been turned off. Only the changes are new.
+      const registered = (await browser.scripting.getRegisteredContentScripts()).map(({ id }) => id);
+      const ids = registered.filter((id) => !wanted.some((script) => script.id === id));
+      if (ids.length) await browser.scripting.unregisterContentScripts({ ids });
+      await browser.scripting.registerContentScripts(wanted.filter(({ id }) => !registered.includes(id)));
     })
     .catch(console.error);
 }

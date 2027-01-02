@@ -131,16 +131,26 @@ U0에서 정하고 나머지 단위가 함께 쓴다.
 - **파일:** `apps/extension/`
 - **변경:** 도구 막대 버튼을 누르면 그 페이지의 한자를 한글로 바꾸고, 다시 누르면 되돌린다. 나중에 더해지는 글도 바꾼다.
   한글 독음이 달린 낱말(`ruby`)은 변환기를 거치지 않고 그 독음으로 바꾼다. U2의 독음 사전을 함께 쓴다.
-  켠 사이트와 설정에 적은 도메인에서는 저절로 켜진다. 바꾸면 3초 동안 알림을 띄운다. Chromium 기반 브라우저와 Firefox를 지원한다.
-  권한은 `activeTab`, `scripting`, `storage`와 모든 사이트 접근을 쓴다.
-- **확인:** 실제 Chrome과 Firefox에서 바꾸기, 되돌리기, 나중에 더해진 글, 일본어와 중국어와 입력란 건너뛰기를 확인한다. 새로고침과
-  뒤로 가기, 하위 도메인, 알림, 설정 페이지를 확인한다. 확장 프로그램에서 네트워크 요청이 막힌다.
-- **결과:** `pnpm test`의 열아홉 항목이 Chrome, Brave, Firefox 162, Firefox ESR 153.9에서 통과했다. 스토어 배포는 하지 않았다.
+  켠 사이트와 설정에 적은 도메인에서는 저절로 켜진다. 바꾸면 3초 동안 알림을 띄운다. Chromium 기반 브라우저, Firefox,
+  Mac의 Safari를 지원한다. 권한은 `activeTab`, `scripting`, `storage`와 모든 사이트 접근을 쓴다.
+- **확인:** 실제 Chrome과 Firefox, Safari가 쓰는 WebKit에서 바꾸기, 되돌리기, 나중에 더해진 글, 일본어와 중국어와 입력란
+  건너뛰기를 확인한다. 새로고침과 뒤로 가기, 하위 도메인, 프레임, 알림, 설정 페이지를 확인한다. 확장 프로그램에서 네트워크 요청이
+  막힌다.
+- **결과:** `pnpm test`의 스무 항목이 Chrome, Brave, Firefox 162, Firefox ESR 153.9, macOS 27.2의 WebKit에서 통과했다. Safari 앱에
+  직접 넣어 보지는 않았다. 스토어 배포는 하지 않았다.
 - **하지 않는 것:** 태그로 나뉜 낱말은 조각마다 따로 바꾼다. 탭 제목, 입력란, 선택 목록, 이미지 속 글자, 섀도 DOM은 바꾸지
   않는다.
 - **배포하기 전에:**
   - `pnpm build`가 만든 `dist/chrome/`과 `dist/firefox/`를 그대로 올린다. 라이선스와 고지도 그 안에 있다. Firefox 쪽은 코드가
     줄여져 있어 소스와 빌드 방법도 함께 낸다.
+  - Safari 쪽은 앱에 넣어야 한다. `apps/extension/`에서 아래 명령을 실행하면 `dist/safari/`로 Xcode 프로젝트를 만든다. 앱의
+    식별자는 이름에서 나오므로 이름과 식별자의 끝이 같아야 빌드된다. 배포하려면 Apple 개발자 계정으로 서명한다.
+
+    ```sh
+    xcrun safari-web-extension-packager dist/safari --macos-only --copy-resources \
+      --app-name "Gukhanmun Lens Safari" --bundle-identifier dev.chann.Gukhanmun-Lens-Safari
+    ```
+
   - Gukhanmun 버전은 `assets.lock`과 `apps/extension/package.json`에서 함께 올린다. 그때 `experiments/notices.py`로
     `THIRD-PARTY.txt`를 다시 만들고 `NOTICE.md`의 버전과 사전 날짜를 맞춘다.
   - 스토어에 [개인정보처리방침](../PRIVACY.md)의 주소를 적고, 웹사이트 콘텐츠를 다룬다고 신고하고, 제한적 사용(Limited

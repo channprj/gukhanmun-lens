@@ -21,7 +21,7 @@
 | macOS 앱 | Swift, AppKit, ScreenCaptureKit | 화면이 바뀔 때만 프레임을 받고, 자기 창을 캡처에서 뺄 수 있다 |
 | Windows 앱 | Rust, Windows.Graphics.Capture | 코어를 직접 링크하고, 자기 창을 캡처에서 뺄 수 있다(Windows 10 2004 이상) |
 | Linux 앱 | Rust, xdg-desktop-portal과 PipeWire | Wayland에서 화면을 받는 표준 경로다 |
-| 브라우저 확장 프로그램 | Manifest V3, TypeScript, [WXT](https://wxt.dev) 0.21, pnpm, Gukhanmun 0.3.2 공식 WebAssembly. Chromium 기반 브라우저 120 이상과 Firefox 153 이상 | 페이지의 글자를 직접 바꾸므로 OCR과 화면 캡처 권한이 필요 없다. 확장 프로그램은 네이티브 바이너리를 직접 실행할 수 없다 |
+| 브라우저 확장 프로그램 | Manifest V3, TypeScript, [WXT](https://wxt.dev) 0.21, pnpm, Gukhanmun 0.3.2 공식 WebAssembly. Chromium 기반 브라우저 120 이상, Firefox 153 이상, Mac의 Safari 18.4 이상 | 페이지의 글자를 직접 바꾸므로 OCR과 화면 캡처 권한이 필요 없다. 확장 프로그램은 네이티브 바이너리를 직접 실행할 수 없다 |
 
 코어와 macOS 앱은 C ABI 정적 라이브러리로 잇습니다.
 
@@ -284,6 +284,7 @@ gukhanmun --format text/html --rendering ruby-on-hanja --numerals hangul-phoneti
 | Windows(x86_64)는 가상 머신에서 글자 읽기와 변환 시험을 통과했지만 `scripts/check.sh`가 확인하지 않으므로, 그 뒤의 변경으로 깨져도 바로 알 수 없다. 속도와 메모리는 재지 않았다 | 실제 기기는 미확인 | U6 |
 | Gukhanmun 0.3.2에 든 크레이트 몇 개에 알려진 취약점이 있다. 마크다운, 문장 부호 설정, 사전 압축을 푸는 코드에 있어, 글과 HTML만 넘기는 이 프로젝트에서는 실행되지 않는다. ONNX Runtime에 공개된 취약점은 찾지 못했다 | `cargo audit`과 소스로 확인함 | U5, U8 |
 | 사람 이름은 첫 글자의 독음이 틀릴 수 있다. `金喆壽`를 `금철수`로 읽는다. 본관에 붙여 쓴 성씨(`全州李氏`)는 독음 사전에 있는 것만 맞다. 독음이 여러 개인 낱말도 독음 사전에 없으면 틀릴 수 있다 | 재현함 | U5 |
+| 확장 프로그램을 WebKit에서는 시험했지만 Safari 앱에 직접 넣어 보지는 않았다. Safari 18.4와 iPhone, iPad에서도 써 보지 않았다 | 미확인 | U8 |
 | GNOME은 화면 위에 창을 고정하는 layer-shell을 지원하지 않는 것으로 보인다. 결과를 별도 창에 보이는 방식이 필요할 수 있다 | 공식 문서로는 미확인 | U7 |
 | Linux에서 자기 창을 캡처에서 빼는 방법 | 미확인 | U7 |
 

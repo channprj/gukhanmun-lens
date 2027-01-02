@@ -9,7 +9,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "wxt build && wxt build -b firefox",
+    "build": "wxt build && wxt build -b firefox && wxt build -b safari",
     "test": "pnpm build && tsc && tsc -p test && node --test \"test/*.test.ts\""
   },
   "dependencies": {
