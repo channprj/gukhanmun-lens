@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 
-import { type Browser, eventually, launch, type Page } from "./browser.ts";
+import { type Browser, eventually, type Page } from "./browser.ts";
 
 const PAGE = `<!doctype html><html lang="ko"><meta charset="utf-8"><title>test</title><body>
 <h1>大韓民國憲法</h1>
@@ -24,7 +23,12 @@ const TOAST = "document.querySelector('gukhanmun-lens-toast:not([inert])')";
 
 type Sites = Record<string, boolean>;
 
-let browser: Browser, server: Server, url: string, page: Page;
+let launch: () => Promise<Browser>, browser: Browser, server: Server, url: string, page: Page;
+
+/** Runs the tests below in a browser. Every browser has a file of its own, so that they run at the same time. */
+export function testIn(program: () => Promise<Browser>) {
+  launch = program;
+}
 
 before(async () => {
   // The query is the address of a frame to put in the page.
@@ -34,7 +38,7 @@ before(async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-  browser = await launch(join(import.meta.dirname, "../dist/chrome"));
+  browser = await launch();
   page = await browser.open(url);
 });
 
@@ -234,7 +238,7 @@ test("shows no toast when the setting is off or nothing changed", async () => {
 });
 
 test("edits the sites and the switches on the settings page", async () => {
-  const settings = await browser.open(`chrome-extension://${browser.extension}/options.html`);
+  const settings = await browser.open(browser.settings);
   await settings.until("document.body.classList.contains('ready')");
   const add = (text: string) => settings.run(`domain.value = ${JSON.stringify(text)}; document.forms[0].requestSubmit()`);
   const rows = "[...document.querySelectorAll('li')].map((row) => row.textContent).join()";
@@ -273,14 +277,13 @@ test("edits the sites and the switches on the settings page", async () => {
 });
 
 test("cannot reach the network", async () => {
-  const { run } = await browser.worker();
-  assert.equal(await run(`fetch("${url}").then(() => "reached", () => "blocked")`), "blocked");
+  assert.equal(await browser.run(`fetch("${url}").then(() => "reached", () => "blocked")`), "blocked");
 });
 
 test("says so on a page it may not change", async () => {
-  const settings = await browser.open("chrome://version/");
-  await settings.press();
-  assert.equal(await settings.badge(), "!");
+  const forbidden = await browser.open(browser.forbidden);
+  await forbidden.press();
+  assert.equal(await forbidden.badge(), "!");
 });
 
 /** Waits until the page has turned on by itself. */
@@ -290,19 +293,17 @@ async function turnsOn(page: Page) {
 }
 
 async function set(settings: { remember?: boolean; toast?: boolean; sites?: Sites }) {
-  const { run } = await browser.worker();
-  await run(`chrome.storage.local.set(${JSON.stringify(settings)})`);
+  await browser.run(`chrome.storage.local.set(${JSON.stringify(settings)})`);
   if (settings.sites) await remembers(settings.sites);
 }
 
 /** Waits until the worker has stored the sites and registered them: as patterns to turn on, or as exceptions to those. */
 async function remembers(expected: Sites) {
-  const { run } = await browser.worker();
   const hosts = Object.keys(expected);
   const used = hosts.filter((host) => expected[host] || hosts.some((on) => expected[on] && host.endsWith(`.${on}`)));
   await eventually(async () => {
-    const { sites } = await run("chrome.storage.local.get({ sites: {} })");
-    const scripts: { matches: string[]; excludeMatches?: string[] }[] = await run(
+    const { sites } = await browser.run("chrome.storage.local.get({ sites: {} })");
+    const scripts: { matches: string[]; excludeMatches?: string[] }[] = await browser.run(
       "chrome.scripting.getRegisteredContentScripts()",
     );
     const patterns = scripts.flatMap(({ matches, excludeMatches = [] }) => [...matches, ...excludeMatches]);

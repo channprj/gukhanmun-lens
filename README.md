@@ -8,7 +8,7 @@
 
 | | 상태 |
 |---|---|
-| 브라우저 확장 프로그램 | 웹 페이지의 한자를 바꿉니다. Chromium 기반 브라우저를 먼저 지원하며, 아래 방법으로 설치해 쓸 수 있습니다 |
+| 브라우저 확장 프로그램 | 웹 페이지의 한자를 바꿉니다. Chromium 기반 브라우저와 Firefox에서 아래 방법으로 설치해 쓸 수 있습니다 |
 | 데스크톱 렌즈 | 화면 위에 올려 이미지와 다른 앱의 글자까지 바꿉니다. macOS에서 아래 방법으로 직접 빌드해 쓸 수 있습니다. 내려받는 파일은 아직 없습니다 |
 
 - [기술 스택](docs/STACK.md): 무엇을 왜 골랐는지, 측정값과 남은 위험
@@ -16,8 +16,8 @@
 
 ## 브라우저 확장 프로그램
 
-지금은 Chrome, Brave, Edge, 웨일처럼 Chromium을 바탕으로 만든 120 버전 이상의 브라우저만 지원합니다. 시험은 Chrome과 Brave에서
-합니다. Firefox와 Safari에서는 아직 쓸 수 없습니다.
+Chrome, Brave, Edge, 웨일처럼 Chromium을 바탕으로 만든 120 버전 이상의 브라우저와 Firefox 153 이상을 지원합니다. Safari에서는
+아직 쓸 수 없습니다.
 
 Node 24 이상과 pnpm이 필요합니다.
 
@@ -27,14 +27,28 @@ pnpm install
 pnpm build
 ```
 
+**Chrome 계열**
+
 1. 브라우저에서 `chrome://extensions`를 열고 **개발자 모드**를 켭니다.
 2. **압축해제된 확장 프로그램을 로드합니다**를 눌러 `apps/extension/dist/chrome` 폴더를 고릅니다.
-3. 국한문 페이지에서 도구 막대의 아이콘이나 `Alt+Shift+H`를 누릅니다. 다시 누르면 원래 글자로 돌아갑니다.
+
+**Firefox**
+
+1. 브라우저에서 `about:debugging#/runtime/this-firefox`를 엽니다.
+2. **임시 부가 기능 로드…**를 눌러 `apps/extension/dist/firefox` 폴더의 `manifest.json`을 고릅니다.
+
+Firefox는 Mozilla가 서명하지 않은 확장 프로그램을 끌 때 지우므로, 다시 켜면 한 번 더 불러와야 합니다.
+
+### 쓰는 법
+
+국한문 페이지에서 도구 막대의 아이콘이나 `Alt+Shift+H`를 누릅니다. 다시 누르면 원래 글자로 돌아갑니다. Firefox에서는 아이콘이
+퍼즐 조각 모양의 **확장 기능** 버튼 안에 있습니다.
 
 한 번 켠 사이트는 기억합니다. 새로고침하거나 다른 페이지로 옮기거나 다음에 다시 와도 켜져 있고, 그 사이트에서 끄면 잊습니다.
 글자를 바꾸면 화면 위 가운데에 3초 동안 알림이 뜹니다. 마우스를 올려 두면 사라지지 않고, 원래 글자로 되돌리는 버튼이 나옵니다.
 
-도구 막대의 아이콘을 오른쪽 클릭하고 **옵션**을 누르면 설정이 열립니다.
+도구 막대의 아이콘을 오른쪽 클릭하고 **옵션**을 누르면 설정이 열립니다. Firefox에서는 **확장 기능 관리**를 누르고
+점 세 개 메뉴에서 **설정**을 고릅니다.
 
 - 사이트를 기억하는 기능과 알림을 따로 켜고 끕니다.
 - 도메인을 적으면 그 도메인과 하위 도메인에서 저절로 켜집니다.
@@ -100,7 +114,7 @@ sh scripts/check.sh
 |---|---|
 | `rust` | 서식, clippy, 시험 |
 | `macos` | 앱 빌드, 단축키와 설정 창 |
-| `extension` | 실제 Chrome에서 확장 프로그램 |
+| `extension` | 실제 Chrome과 Firefox에서 확장 프로그램 |
 | `linux` | x86_64 Linux 컨테이너에서 `rust`와 같은 것. OrbStack이나 Docker가 켜져 있어야 합니다 |
 
 `sh scripts/check.sh extension`처럼 이름을 붙이면 그 부분만 돌립니다. Mac이 아니면 `rust`만 돌립니다. Windows는 이 명령으로
@@ -159,7 +173,8 @@ swiftc -wmo -swift-version 6 -target arm64-apple-macosx14.0 \
 target/shortcuts
 ```
 
-확장 프로그램은 실제 Chrome에서 확인합니다. 다른 브라우저는 `CHROME`에 실행 파일의 경로를 적습니다.
+확장 프로그램은 실제 Chrome과 Firefox에서 확인합니다. Firefox는 시험할 때만 쓸 것을 `node_modules` 안에 내려받습니다. 다른
+브라우저는 `CHROME`이나 `FIREFOX`에 실행 파일의 경로를 적습니다.
 
 ```sh
 cd apps/extension

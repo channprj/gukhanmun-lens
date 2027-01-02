@@ -5,7 +5,7 @@ import { isOn, readSettings } from "../lib/settings";
 /** Only the tabs of developer tools have no id, and the extension does not run there. */
 type Tab = Browser.tabs.Tab & { id: number };
 
-// Chrome stops this worker when it is idle, which frees the dictionary. The next page loads it again.
+// The browser stops this script when it is idle, which frees the dictionary. The next page loads it again.
 let converter: ReturnType<typeof loadConverter> | undefined;
 
 async function convert(texts: string[]) {
@@ -63,7 +63,7 @@ function register() {
     .then(async () => {
       const { sites } = await readSettings();
       const hosts = Object.keys(sites);
-      // An IPv6 address has no subdomains, and one pattern that Chrome rejects would leave every site off.
+      // An IPv6 address has no subdomains, and one pattern that the browser rejects would leave every site off.
       const pages = (host: string) => `*://${host.startsWith("[") ? "" : "*."}${host}/*`;
       await browser.scripting.unregisterContentScripts();
       await browser.scripting.registerContentScripts(
@@ -85,10 +85,10 @@ function register() {
 export default defineBackground({ type: "module", main });
 
 function main() {
-  // Chrome would paint the badge in a color of its own. This gray shows on a light and on a dark toolbar.
+  // The browser would paint the badge in a color of its own. This gray shows on a light and on a dark toolbar.
   browser.action.setBadgeBackgroundColor({ color: "#555" });
 
-  // Chrome keeps the registered scripts when it restarts, but not when the extension is updated.
+  // The browser keeps the registered scripts when it restarts, but not when the extension is updated.
   browser.runtime.onInstalled.addListener(register);
   browser.storage.onChanged.addListener(({ sites }) => sites && register());
 
