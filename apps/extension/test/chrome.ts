@@ -1,11 +1,12 @@
 // A real Chrome with the extension in it. Set CHROME to the browser to use.
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 
-import { type Browser, eventually, type Page } from "./browser.ts";
+import { type Browser, commands, eventually, type Page } from "./browser.ts";
 
 const PROGRAMS: Partial<Record<NodeJS.Platform, string>> = {
   darwin: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -23,12 +24,12 @@ export async function launch(): Promise<Browser> {
       "--no-first-run",
       "--remote-debugging-pipe",
       "--enable-unsafe-extension-debugging",
-      "--host-resolver-rules=MAP *.test 127.0.0.1",
       `--user-data-dir=${profile}`,
     ],
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
   );
-  const send = connect(program.stdio[3] as Writable, program.stdio[4] as Readable);
+  const exit = once(program, "exit");
+  const send = connect(program);
   const loading = send("Extensions.loadUnpacked", { path: join(import.meta.dirname, "../dist/chrome") });
   loading.catch(() => program.kill()); // Chrome would keep the failed test from ending.
   const extension: string = (await loading).id;
@@ -38,9 +39,8 @@ export async function launch(): Promise<Browser> {
   return { settings: `chrome-extension://${extension}/options.html`, forbidden: "chrome://version/", run, open, close };
 
   async function close() {
-    const closed = new Promise((resolve) => program.once("exit", resolve));
-    await send("Browser.close");
-    await closed;
+    await send("Browser.close").catch(() => {}); // It may be gone before it answers.
+    await exit;
     await rm(profile, { recursive: true, force: true, maxRetries: 5 });
   }
 
@@ -96,23 +96,15 @@ export async function launch(): Promise<Browser> {
 }
 
 /** Chrome DevTools Protocol over the pipe: JSON messages that end with a zero byte. */
-function connect(input: Writable, output: Readable) {
-  const waiting = new Map<number, { resolve: (result: any) => void; reject: (error: Error) => void }>();
-  let id = 0;
+function connect(program: ChildProcess) {
+  const input = program.stdio[3] as Writable;
+  const output = program.stdio[4] as Readable;
+  const { send, answer } = commands(program, (command) => input.write(`${JSON.stringify(command)}\0`));
   let buffer = "";
   output.setEncoding("utf8").on("data", (data: string) => {
     const messages = (buffer + data).split("\0");
     buffer = messages.pop()!;
-    for (const message of messages.map((text) => JSON.parse(text))) {
-      const { resolve, reject } = waiting.get(message.id) ?? {};
-      waiting.delete(message.id);
-      if (message.error) reject?.(new Error(message.error.message));
-      else resolve?.(message.result);
-    }
+    for (const { id, result, error } of messages.map((text) => JSON.parse(text))) answer(id, result, error?.message);
   });
-  return (method: string, params = {}, sessionId?: string) =>
-    new Promise<any>((resolve, reject) => {
-      waiting.set(++id, { resolve, reject });
-      input.write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
-    });
+  return (method: string, params = {}, sessionId?: string) => send({ method, params, sessionId });
 }

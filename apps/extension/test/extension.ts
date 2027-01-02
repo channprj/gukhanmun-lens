@@ -144,28 +144,28 @@ test("turns on a page of the site that the back button brings back", async () =>
 
 test("turns a listed domain on with its subdomains, except the ones turned off", async () => {
   const at = (host: string) => url.replace("127.0.0.1", host);
-  await set({ sites: { "korea.test": true } });
-  const other = await browser.open(at("notkorea.test"));
-  const blog = await browser.open(at("blog.korea.test"));
+  await set({ sites: { "korea.localhost": true } });
+  const other = await browser.open(at("notkorea.localhost"));
+  const blog = await browser.open(at("blog.korea.localhost"));
   await turnsOn(blog);
   assert.equal(await other.run(CONVERTED), false);
 
   await blog.press();
-  await remembers({ "blog.korea.test": false, "korea.test": true });
-  await blog.go(at("blog.korea.test"));
-  await other.go(at("korea.test"));
+  await remembers({ "blog.korea.localhost": false, "korea.localhost": true });
+  await blog.go(at("blog.korea.localhost"));
+  await other.go(at("korea.localhost"));
   await other.until(CONVERTED);
   assert.equal(await blog.run(CONVERTED), false);
 
   await blog.press();
-  await remembers({ "korea.test": true });
+  await remembers({ "korea.localhost": true });
   await Promise.all([blog.close(), other.close()]);
 });
 
 test("gives every frame the state of the page", async () => {
-  await set({ sites: { "framed.test": true } });
-  const outer = await browser.open(`${url}?${url.replace("127.0.0.1", "framed.test")}`);
-  const frame = await outer.frame("framed.test");
+  await set({ sites: { "framed.localhost": true } });
+  const outer = await browser.open(`${url}?${url.replace("127.0.0.1", "framed.localhost")}`);
+  const frame = await outer.frame("framed.localhost");
   await frame.until(CONVERTED);
   await outer.press();
   await outer.until(CONVERTED);
@@ -173,6 +173,17 @@ test("gives every frame the state of the page", async () => {
   await outer.press();
   await frame.until(`!(${CONVERTED})`);
   await outer.close();
+});
+
+test("turns on frames without an address of their own", async () => {
+  await set({ sites: { "127.0.0.1": true } });
+  await page.go(url);
+  const tell =
+    "new MutationObserver(([{ target }]) => parent.postMessage(target.data, '*')).observe(document.body, { subtree: true, characterData: true })";
+  const frame = (sandbox: string) => `<iframe ${sandbox} srcdoc="<p>漢字</p><script>${tell}</script>"></iframe>`;
+  await page.run("(window.told = [], addEventListener('message', ({ data }) => told.push(data)))");
+  await page.run(`document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(frame("") + frame("sandbox=allow-scripts"))})`);
+  await page.until("told.join() === '한자,한자'");
 });
 
 test("remembers nothing when the setting is off", async () => {
@@ -196,6 +207,8 @@ test("shows a toast for three seconds, or as long as the pointer is on it", asyn
 
   await page.press();
   await page.until(TOAST);
+  // Firefox looks for what is under the pointer only when it moves, and the toast comes in from above.
+  await page.until(`!${TOAST}.shadowRoot.querySelector(".toast").getAnimations().length`);
   await page.move(left + 10, top + 10);
   await new Promise((resolve) => setTimeout(resolve, 3500));
   assert.ok(await page.run(`!!${TOAST}`));
@@ -240,21 +253,21 @@ test("shows no toast when the setting is off or nothing changed", async () => {
 test("edits the sites and the switches on the settings page", async () => {
   const settings = await browser.open(browser.settings);
   await settings.until("document.body.classList.contains('ready')");
-  const add = (text: string) => settings.run(`domain.value = ${JSON.stringify(text)}; document.forms[0].requestSubmit()`);
+  const add = (text: string) => settings.run(`domain.value = ${JSON.stringify(text)}, document.forms[0].requestSubmit()`);
   const rows = "[...document.querySelectorAll('li')].map((row) => row.textContent).join()";
 
   await add(" https://Example.com:8080/path?q ");
   await remembers({ "example.com": true });
-  await add("*.korea.test");
-  await remembers({ "example.com": true, "korea.test": true });
-  await settings.until(`${rows} === "example.com,korea.test" && message.textContent.endsWith(": korea.test")`);
+  await add("*.korea.localhost");
+  await remembers({ "example.com": true, "korea.localhost": true });
+  await settings.until(`${rows} === "example.com,korea.localhost" && message.textContent.endsWith(": korea.localhost")`);
   for (const wrong of ["", "naver", "a b.com", "a..com", "file:///etc/hosts", "*.*.com"]) {
     await add(wrong);
     await settings.until("domain.ariaInvalid === 'true' && message.textContent.includes('example.com처럼')");
   }
-  await remembers({ "example.com": true, "korea.test": true });
+  await remembers({ "example.com": true, "korea.localhost": true });
 
-  const typed = await browser.open(url.replace("127.0.0.1", "korea.test"));
+  const typed = await browser.open(url.replace("127.0.0.1", "korea.localhost"));
   await turnsOn(typed);
   await typed.press();
   await remembers({ "example.com": true });

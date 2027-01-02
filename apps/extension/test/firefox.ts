@@ -1,5 +1,5 @@
 // A real Firefox with the extension in it, downloaded when it is not there yet. Set FIREFOX to another one to use.
-import { execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,16 +8,11 @@ import { createInterface } from "node:readline";
 
 import { Browser as Program, install } from "@puppeteer/browsers";
 
-import { type Browser, eventually, type Page } from "./browser.ts";
+import { type Browser, commands, eventually, type Page } from "./browser.ts";
 
 const ID = "gukhanmun-lens@chann.dev";
 const UUID = "5b0f2a39-6d0c-4a0e-9a51-3c1c6a1f7e57"; // Firefox would make up another one for each profile.
 const SETTINGS = `moz-extension://${UUID}/options.html`;
-
-const PREFERENCES = {
-  "extensions.webextensions.uuids": JSON.stringify({ [ID]: UUID }),
-  "network.dns.native-is-localhost": true,
-};
 
 type Context = { context: string; url: string; children: Context[] | null };
 
@@ -26,8 +21,8 @@ export async function launch(): Promise<Browser> {
   const executable =
     process.env.FIREFOX ?? (await install({ browser: Program.FIREFOX, buildId: "stable_162.0.2", cacheDir })).executablePath;
   const profile = await mkdtemp(join(tmpdir(), "lens-firefox-"));
-  const preferences = Object.entries(PREFERENCES).map((entry) => `user_pref(${entry.map((part) => JSON.stringify(part))});\n`);
-  await writeFile(join(profile, "user.js"), preferences);
+  const uuids = JSON.stringify({ [ID]: UUID });
+  await writeFile(join(profile, "user.js"), `user_pref("extensions.webextensions.uuids", ${JSON.stringify(uuids)});`);
   const program = spawn(executable, ["--headless", "--no-remote", "--profile", profile, "--remote-debugging-port=0"], {
     stdio: ["ignore", "ignore", "pipe"],
     env: {
@@ -46,8 +41,11 @@ export async function launch(): Promise<Browser> {
     if (address) break;
   }
   program.stderr.resume();
-  const send = await connect(`${address}/session`);
+  const send = await connect(program, `${address}/session`);
+  // Firefox sometimes never finishes starting.
+  const limit = setTimeout(() => program.kill("SIGKILL"), 60_000);
   await send("session.new", { capabilities: {} });
+  clearTimeout(limit);
   const path = join(import.meta.dirname, "../dist/firefox");
   const installing = send("webExtension.install", { extensionData: { type: "path", path } });
   installing.catch(() => program.kill()); // Firefox would keep the failed test from ending.
@@ -61,7 +59,7 @@ export async function launch(): Promise<Browser> {
   return { settings: SETTINGS, forbidden: "about:license", run, open, close };
 
   async function close() {
-    await send("browser.close");
+    await send("browser.close").catch(() => {}); // It may be gone before it answers.
     await exit;
     // macOS adds the folders that every home has, such as Downloads, and lets nobody delete them.
     if (process.platform === "darwin") execFileSync("chmod", ["-RN", profile]);
@@ -131,21 +129,13 @@ function read({ type, value }: { type: string; value?: any }): any {
 }
 
 /** WebDriver BiDi over a web socket. */
-async function connect(address: string) {
-  const waiting = new Map<number, { resolve: (result: any) => void; reject: (error: Error) => void }>();
-  let id = 0;
+async function connect(program: ChildProcess, address: string) {
   const socket = new WebSocket(address);
+  const { send, answer } = commands(program, (command) => socket.send(JSON.stringify(command)));
   socket.addEventListener("message", ({ data }) => {
-    const message = JSON.parse(data);
-    const { resolve, reject } = waiting.get(message.id) ?? {};
-    waiting.delete(message.id);
-    if (message.type === "error") reject?.(new Error(message.message));
-    else resolve?.(message.result);
+    const { id, result, type, message } = JSON.parse(data);
+    answer(id, result, type === "error" ? message : undefined);
   });
   await once(socket, "open");
-  return (method: string, params = {}) =>
-    new Promise<any>((resolve, reject) => {
-      waiting.set(++id, { resolve, reject });
-      socket.send(JSON.stringify({ id, method, params }));
-    });
+  return (method: string, params = {}) => send({ method, params });
 }

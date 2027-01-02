@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { ChildProcess } from "node:child_process";
 
 /** A browser with a new profile and the extension in it. */
 export type Browser = {
@@ -36,4 +37,29 @@ export async function eventually(check: () => Promise<boolean>, condition: strin
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   assert.fail(`never true: ${condition}`);
+}
+
+/** Numbers the commands for a browser and hands each answer to the one who asked. */
+export function commands(program: ChildProcess, write: (command: object) => void) {
+  const waiting = new Map<number, { resolve: (result: any) => void; reject: (error: Error) => void }>();
+  let id = 0;
+  let gone = false;
+  // Nothing else would end a test that waits for a browser that crashed.
+  program.once("exit", () => {
+    gone = true;
+    for (const { reject } of waiting.values()) reject(new Error("the browser is gone"));
+  });
+  const send = (command: object) =>
+    new Promise<any>((resolve, reject) => {
+      if (gone) return reject(new Error("the browser is gone"));
+      waiting.set(++id, { resolve, reject });
+      write({ id, ...command });
+    });
+  const answer = (id: number, result: unknown, error?: string) => {
+    const { resolve, reject } = waiting.get(id) ?? {};
+    waiting.delete(id);
+    if (error === undefined) resolve?.(result);
+    else reject?.(new Error(error));
+  };
+  return { send, answer };
 }
